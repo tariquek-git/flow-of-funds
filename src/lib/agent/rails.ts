@@ -20,7 +20,8 @@ import type { FlowOfFunds } from "@/lib/schema/flow";
 export const RAIL_GUIDANCE =
   `Rail names: label each leg's rail with the SPECIFIC rail the leg actually rides, using the exact strings from this vocabulary where one applies: ${KNOWN_RAILS.join("; ")}. ` +
   `Prefer the specific rail over a family label (say "Interac e-Transfer" or "Interac Debit", not "Interac"; "SCT Inst", not "SEPA"; "ACSS / AFT" or "Lynx", not "Payments Canada") and keep the same rail string consistent across a diagram's legs. ` +
-  `Keep message and product detail (pacs.008, MT103 (legacy), Interac Flash) in the leg's LABEL, not the rail field. ` +
+  `"SWIFT (messaging)" is the rail of instruction legs only (pacs.008, pacs.009 COV); the money legs of a wire ride the currency's settlement system ("Fedwire" or "CHIPS" for USD, "Lynx" for CAD, "CHAPS" for GBP, "T2" for EUR) or "Book transfer / ledger" at the bank that holds the account, never SWIFT. ` +
+  `Keep message and product detail (pacs.008, pacs.009 COV, Interac Flash) in the leg's LABEL, not the rail field. ` +
   `For a rail not in the vocabulary, use its common specific name (e.g. "Zelle", "Wise", "Visa Direct"); new or exotic rails are never blocked.`;
 
 /** Ordered prefix → family-bucket rules, matched on an alphanumeric-lowercased key
@@ -28,7 +29,13 @@ export const RAIL_GUIDANCE =
  *  matches NO family prefix passes through unchanged. */
 const RAIL_BUCKETS: Array<[RegExp, string]> = [
   [/^interac/, "Interac"],
-  [/^(paymentscanada|acss|lynx|lvts|eftaft|aftpaymentscanada)/, "Payments Canada"],
+  // 2026-10-01: Lynx keeps its own name. Folding it into "Payments Canada" ran
+  // after the generate fixes, so every Lynx settlement leg (e-Transfer and
+  // Interac Debit net positions, a CAD wire) shipped naming the operator
+  // instead of the venue. KB coverage is unchanged: kbCoverageForRail
+  // excludes Lynx before any family lookup.
+  [/^lynx/, "Lynx"],
+  [/^(paymentscanada|acss|lvts|eftaft|aftpaymentscanada)/, "Payments Canada"],
   [/^(ach|fedach|epn|nacha)/, "ACH"],
   [/^fedwire/, "Fedwire"],
   [/^fednow/, "FedNow"],

@@ -40,7 +40,7 @@ export function TrustReceipt({ flow, className = "" }: TrustReceiptProps) {
 
   return (
     <section
-      aria-label="Trust receipt"
+      aria-label="Sources and assumptions"
       className={`overflow-hidden rounded-xl border border-line bg-panel text-ink ${className}`.trim()}
     >
       <details
@@ -60,7 +60,7 @@ export function TrustReceipt({ flow, className = "" }: TrustReceiptProps) {
           <ReceiptText size={16} className="shrink-0 text-brand" aria-hidden="true" />
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="text-[11px] font-bold text-ink">Trust receipt</span>
+              <span className="text-[11px] font-bold text-ink">Sources and assumptions</span>
               <span className="rounded-full bg-soft px-2 py-0.5 text-[9.5px] font-semibold text-ink">
                 {receipt.origin.label}
               </span>
@@ -159,6 +159,7 @@ export function TrustReceipt({ flow, className = "" }: TrustReceiptProps) {
                     <AlertTriangle size={13} className="mt-px shrink-0 text-brand" aria-hidden="true" />
                   )}
                   <span>
+                    <span className="sr-only">{check.status === "pass" ? "Pass: " : "Needs review: "}</span>
                     <b className="font-semibold text-ink">{check.label}:</b>{" "}
                     <span className="text-muted">{check.detail}</span>
                   </span>

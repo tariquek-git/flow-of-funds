@@ -1,15 +1,6 @@
 // Generated from the audited content pass, expanded + QA'd. Safe to hand-edit; scripts/check-content.ts
-// (wired into `pnpm test` + prebuild) keeps slugs unique and every cross-ref + seedId + source + diagram honest.
+// (wired into `pnpm test` + prebuild) keeps slugs unique and every cross-ref + source honest.
 // Public glossary terms. Model: src/content/types.ts.
-//
-// Maintenance note — "See it move" deep links (`seeIt`): a term MAY carry a
-// seeIt that opens the studio with an audited seed loaded and the term's exact
-// element selected (/studio?seed=<FLOW_CATALOG id>&sel=<node|edge>:<id>).
-// Rules, hard-gated by check-content.ts: seedId must be a FLOW_CATALOG id from
-// the audited tier (source "seed"), and select.id must name a node/edge that
-// exists in that seed. Pick the element that best EMBODIES the term (the leg
-// whose editor shows the right rail/timing/annotations), and keep `label` in
-// the casual hobby register with no em-dashes (CI-enforced).
 import type { GlossaryTerm } from "./types";
 
 export const GLOSSARY: GlossaryTerm[] = [
@@ -42,10 +33,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "interchange",
       "sponsor-bank"
     ],
-    "guides": [
-      "card-tap-to-settlement",
-      "card-chargebacks"
-    ],
     "sources": [
       {
         "label": "Visa Core Rules and Visa Product and Service Rules",
@@ -62,12 +49,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "visa-four-party",
-      "select": { "kind": "node", "id": "issuer" },
-      "label": "opens a four-party card flow, Visa here, with the issuer bank picked out"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "acquirer",
@@ -79,7 +61,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     ],
     "short": "The merchant's bank, it brings the transaction into the network and pays the merchant for sales, typically net of fees.",
     "plain": "The acquirer is the bank (often working with a processor) on the merchant's side of a card transaction. It accepts the merchant as a customer, passes their card transactions into the network for authorization and clearing, and then funds the merchant's account for completed sales. The amount the merchant receives is typically the sale total minus fees, interchange, network fees, and the acquirer's own markup are usually deducted before or as the merchant is paid. The acquirer is also the party that receives a chargeback when a cardholder disputes a transaction and must work it out with the merchant.",
-    "inAFlow": "On the money leg, the acquirer is the destination bank that receives funds through the network's settlement and then pays the merchant. On the message leg, it submits the merchant's auth and clearing records into the network. It is the 'pay to' bank in a card flow.",
+    "inAFlow": "On the money leg, the acquirer is the destination bank that receives funds when the network's net settlement is funded bank to bank, and then pays the merchant. On the message leg, it submits the merchant's auth and clearing records into the network. It is the 'pay to' bank in a card flow.",
     "flowLayer": "party",
     "misconceptions": [
       {
@@ -100,11 +82,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "chargeback",
       "representment"
     ],
-    "guides": [
-      "card-tap-to-settlement",
-      "card-chargebacks",
-      "marketplace-payouts"
-    ],
     "sources": [
       {
         "label": "Visa Core Rules and Visa Product and Service Rules",
@@ -120,12 +97,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "visa-four-party",
-      "select": { "kind": "node", "id": "acquirer" },
-      "label": "opens a four-party card flow, Visa here, with the acquirer picked out"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "processor",
@@ -157,9 +129,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "sponsor-bank",
       "program-manager"
     ],
-    "guides": [
-      "card-tap-to-settlement"
-    ],
     "sources": [
       {
         "label": "Visa Core Rules and Visa Product and Service Rules",
@@ -175,12 +144,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "prepaid-sponsor-ca",
-      "select": { "kind": "node", "id": "processor" },
-      "label": "opens the Canadian prepaid card flow with the processor picked out"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "sponsor-bank",
@@ -211,11 +175,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "processor",
       "fbo-account"
     ],
-    "guides": [
-      "card-tap-to-settlement",
-      "fbo-account-explained",
-      "wallet-top-up"
-    ],
     "sources": [
       {
         "label": "Visa Core Rules and Visa Product and Service Rules",
@@ -232,12 +191,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "bank",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "prepaid-sponsor-ca",
-      "select": { "kind": "node", "id": "sponsor" },
-      "label": "opens the Canadian prepaid flow with the sponsor bank picked out"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "program-manager",
@@ -266,11 +220,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "issuer",
       "fbo-account"
     ],
-    "guides": [
-      "fbo-account-explained",
-      "wallet-top-up",
-      "marketplace-payouts"
-    ],
     "sources": [
       {
         "label": "FDIC guidance on deposit insurance and pass-through arrangements",
@@ -286,12 +235,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "bank",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "neobank-sponsor-us",
-      "select": { "kind": "node", "id": "neobank" },
-      "label": "opens the US neobank flow with the program manager picked out"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "interchange",
@@ -321,9 +265,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "clearing",
       "processor"
     ],
-    "guides": [
-      "card-tap-to-settlement"
-    ],
     "sources": [
       {
         "label": "Visa interchange reimbursement fees",
@@ -340,12 +281,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "visa-four-party",
-      "select": { "kind": "edge", "id": "e8" },
-      "label": "opens a four-party card flow, Visa here, with the interchange leg selected"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "authorization",
@@ -377,10 +313,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "acquirer",
       "processor"
     ],
-    "guides": [
-      "card-tap-to-settlement",
-      "card-chargebacks"
-    ],
     "sources": [
       {
         "label": "Visa Core Rules and Visa Product and Service Rules",
@@ -397,12 +329,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "visa-four-party",
-      "select": { "kind": "edge", "id": "e4" },
-      "label": "opens a card auth example, Visa here, with the issuer decision leg selected"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "clearing",
@@ -433,10 +360,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "acquirer",
       "issuer"
     ],
-    "guides": [
-      "card-tap-to-settlement",
-      "ach-credit-vs-debit"
-    ],
     "sources": [
       {
         "label": "Visa Core Rules and Visa Product and Service Rules",
@@ -453,12 +376,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "visa-four-party",
-      "select": { "kind": "edge", "id": "e5" },
-      "label": "opens a four-party card flow, Visa here, with the clearing records leg selected"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "settlement",
@@ -490,11 +408,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "correspondent-bank",
       "nostro-vostro"
     ],
-    "guides": [
-      "card-tap-to-settlement",
-      "cross-border-wire",
-      "ach-credit-vs-debit"
-    ],
     "sources": [
       {
         "label": "Core funding, settlement and oversight in Canada",
@@ -517,12 +430,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "visa-four-party",
-      "select": { "kind": "edge", "id": "e6" },
-      "label": "opens a card settlement example, Visa here, with the settlement leg selected"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "chargeback",
@@ -534,7 +442,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     ],
     "short": "A cardholder dispute that reverses a settled card payment through the network's rules.",
     "plain": "A chargeback is a way for a cardholder to dispute a charge and get their money back, typically after a payment has already settled. The cardholder contacts their bank, the issuer, which can reverse the transaction by pulling the funds back from the merchant's bank through the card network's dispute rules. Common reasons include fraud, goods not received, or a charge the cardholder does not recognize. Because the payment had usually already settled, a chargeback is a genuine reversal of money, not just a message. The merchant can contest it by re-presenting evidence.",
-    "inAFlow": "When a cardholder disputes a settled charge, the issuer initiates a chargeback that flows back through the network to the acquirer, debiting the merchant. The merchant can fight it with representment, and unresolved cases may escalate to network arbitration.",
+    "inAFlow": "When a cardholder disputes a settled charge, the issuer initiates a chargeback that the network routes to the acquirer; the amount is netted into settlement and debited from the merchant. The merchant can fight it with representment, and unresolved cases may escalate to network arbitration.",
     "flowLayer": "money",
     "misconceptions": [
       {
@@ -552,10 +460,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "issuer",
       "acquirer",
       "authorization"
-    ],
-    "guides": [
-      "card-chargebacks",
-      "card-tap-to-settlement"
     ],
     "sources": [
       {
@@ -576,12 +480,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       "US",
       "CA",
       "EU"
-    ],
-    "seeIt": {
-      "seedId": "card-dispute-rege",
-      "select": { "kind": "edge", "id": "e3" },
-      "label": "opens a US card dispute example (Reg E) with the chargeback leg selected"
-    }
+    ]
   },
   {
     "slug": "representment",
@@ -611,9 +510,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "acquirer",
       "issuer"
     ],
-    "guides": [
-      "card-chargebacks"
-    ],
     "sources": [
       {
         "label": "Visa dispute resolution",
@@ -633,12 +529,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       "US",
       "CA",
       "EU"
-    ],
-    "seeIt": {
-      "seedId": "card-dispute-rege",
-      "select": { "kind": "edge", "id": "e8" },
-      "label": "opens a US card dispute example (Reg E) with the re-presentment leg selected"
-    }
+    ]
   },
   {
     "slug": "odfi",
@@ -667,10 +558,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "settlement",
       "clearing"
     ],
-    "guides": [
-      "ach-credit-vs-debit",
-      "payroll-via-ach"
-    ],
     "sources": [
       {
         "label": "ACH Network rules and roles",
@@ -690,12 +577,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "ach",
     "jurisdiction": [
       "US"
-    ],
-    "seeIt": {
-      "seedId": "ach-payroll",
-      "select": { "kind": "node", "id": "odfi" },
-      "label": "opens the ACH payroll flow with the ODFI picked out"
-    }
+    ]
   },
   {
     "slug": "rdfi",
@@ -724,10 +606,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "clearing",
       "authorization"
     ],
-    "guides": [
-      "ach-credit-vs-debit",
-      "payroll-via-ach"
-    ],
     "sources": [
       {
         "label": "ACH Network rules, returns, and RDFI obligations",
@@ -747,12 +625,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "ach",
     "jurisdiction": [
       "US"
-    ],
-    "seeIt": {
-      "seedId": "ach-payroll",
-      "select": { "kind": "node", "id": "rdfi" },
-      "label": "opens the ACH payroll flow with the RDFI picked out"
-    }
+    ]
   },
   {
     "slug": "alias-directory",
@@ -781,10 +654,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "rdfi",
       "settlement",
       "correspondent-bank"
-    ],
-    "guides": [
-      "interac-e-transfer-explained",
-      "wallet-top-up"
     ],
     "sources": [
       {
@@ -816,12 +685,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       "IN",
       "BR",
       "EU"
-    ],
-    "seeIt": {
-      "seedId": "brazil-pix",
-      "select": { "kind": "node", "id": "dict" },
-      "label": "opens the Brazil Pix example with its DICT alias directory picked out"
-    }
+    ]
   },
   {
     "slug": "fbo-account",
@@ -851,10 +715,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "settlement",
       "correspondent-bank"
     ],
-    "guides": [
-      "fbo-account-explained",
-      "marketplace-payouts"
-    ],
     "sources": [
       {
         "label": "Deposit insurance and pass-through coverage concepts",
@@ -874,12 +734,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "bank",
     "jurisdiction": [
       "US"
-    ],
-    "seeIt": {
-      "seedId": "neobank-sponsor-us",
-      "select": { "kind": "node", "id": "fbo" },
-      "label": "opens the US neobank flow with the pooled FBO account picked out"
-    }
+    ]
   },
   {
     "slug": "correspondent-bank",
@@ -907,9 +762,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "nostro-vostro",
       "settlement"
     ],
-    "guides": [
-      "cross-border-wire"
-    ],
     "sources": [
       {
         "label": "Correspondent banking",
@@ -929,12 +781,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "cross-border",
     "jurisdiction": [
       "global"
-    ],
-    "seeIt": {
-      "seedId": "wire-fx",
-      "select": { "kind": "node", "id": "correspondent" },
-      "label": "opens the CAD to USD wire with the correspondent bank picked out"
-    }
+    ]
   },
   {
     "slug": "nostro-vostro",
@@ -946,7 +793,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       "due to / due from"
     ],
     "short": "Two names for the same correspondent account, seen from each bank's side: nostro is 'our money at your bank', vostro is 'your money at our bank'.",
-    "plain": "When one bank holds an account at another bank, both banks book the same account, just from opposite viewpoints. The bank that owns the money calls it a nostro account ('ours' at the other bank, usually in a foreign currency). The bank holding that money for it calls the same account a vostro ('yours' held with us). It's a labeling convention, not two separate pots: every credit to one side is the matching debit on the other. These balances are where cross-border money actually sits and moves.",
+    "plain": "When one bank holds an account at another bank, both banks book the same account, just from opposite viewpoints. The bank that owns the money calls it a nostro account ('ours' at the other bank, usually in a foreign currency). The bank holding that money for it calls the same account a vostro ('yours' held with us). It's a labelling convention, not two separate pots: every credit to one side is the matching debit on the other. These balances are where cross-border money actually sits and moves.",
     "inAFlow": "Cross-border settlement happens by moving balances in these accounts. When your bank's correspondent pays out abroad, it debits your bank's nostro balance held there; from the correspondent's books that same account is a vostro. The money leg is the change in that balance, the SWIFT message just tells the correspondent to make it.",
     "flowLayer": "money",
     "misconceptions": [
@@ -962,9 +809,6 @@ export const GLOSSARY: GlossaryTerm[] = [
     "related": [
       "correspondent-bank",
       "settlement"
-    ],
-    "guides": [
-      "cross-border-wire"
     ],
     "sources": [
       {
@@ -984,12 +828,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "cross-border",
     "jurisdiction": [
       "global"
-    ],
-    "seeIt": {
-      "seedId": "wire-fx",
-      "select": { "kind": "edge", "id": "e5" },
-      "label": "opens the CAD to USD wire with the nostro debit leg selected"
-    }
+    ]
   },
   {
     "slug": "stablecoin",
@@ -1017,9 +856,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "on-ramp",
       "off-ramp"
     ],
-    "guides": [
-      "stablecoin-on-off-ramp"
-    ],
     "sources": [
       {
         "label": "Stablecoins and the financial system",
@@ -1039,11 +875,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "stablecoin",
     "jurisdiction": [
       "global"
-    ],
-    "seeIt": {
-      "seedId": "usdc-onchain-payment",
-      "label": "opens the wallet to wallet USDC flow, where the token is the money"
-    }
+    ]
   },
   {
     "slug": "on-ramp",
@@ -1071,10 +903,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "off-ramp",
       "stablecoin"
     ],
-    "guides": [
-      "stablecoin-on-off-ramp",
-      "wallet-top-up"
-    ],
     "sources": [
       {
         "label": "Stablecoin and crypto-asset arrangements",
@@ -1094,12 +922,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "stablecoin",
     "jurisdiction": [
       "global"
-    ],
-    "seeIt": {
-      "seedId": "usdc-cross-border-payout",
-      "select": { "kind": "node", "id": "onramp" },
-      "label": "opens the USDC payout flow with the on-ramp picked out"
-    }
+    ]
   },
   {
     "slug": "off-ramp",
@@ -1127,9 +950,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "on-ramp",
       "stablecoin"
     ],
-    "guides": [
-      "stablecoin-on-off-ramp"
-    ],
     "sources": [
       {
         "label": "Stablecoin and crypto-asset arrangements",
@@ -1149,12 +969,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "stablecoin",
     "jurisdiction": [
       "global"
-    ],
-    "seeIt": {
-      "seedId": "usdc-cross-border-payout",
-      "select": { "kind": "node", "id": "offramp" },
-      "label": "opens the USDC payout flow with the off-ramp picked out"
-    }
+    ]
   },
   {
     "slug": "payment-gateway",
@@ -1184,10 +999,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "psp",
       "tokenization",
       "authorization"
-    ],
-    "guides": [
-      "card-tap-to-settlement",
-      "recurring-billing-explained"
     ],
     "sources": [
       {
@@ -1243,10 +1054,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "payment-gateway",
       "merchant-of-record"
     ],
-    "guides": [
-      "card-tap-to-settlement",
-      "marketplace-payouts"
-    ],
     "sources": [
       {
         "label": "Visa payment facilitator model",
@@ -1264,12 +1071,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       }
     ],
     "railFamily": "card",
-    "jurisdiction": [],
-    "seeIt": {
-      "seedId": "payfac-us",
-      "select": { "kind": "node", "id": "payfac" },
-      "label": "opens a US payfac example, one kind of PSP, with the facilitator picked out"
-    }
+    "jurisdiction": []
   },
   {
     "slug": "merchant-of-record",
@@ -1298,11 +1100,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "acquirer",
       "chargeback",
       "reconciliation"
-    ],
-    "guides": [
-      "marketplace-payouts",
-      "card-chargebacks",
-      "how-a-refund-works"
     ],
     "sources": [
       {
@@ -1350,11 +1147,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "authorization",
       "three-d-secure",
       "psp"
-    ],
-    "guides": [
-      "card-tap-to-settlement",
-      "wallet-top-up",
-      "recurring-billing-explained"
     ],
     "sources": [
       {
@@ -1412,11 +1204,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "issuer",
       "chargeback",
       "kyc-aml"
-    ],
-    "guides": [
-      "card-tap-to-settlement",
-      "card-chargebacks",
-      "recurring-billing-explained"
     ],
     "sources": [
       {
@@ -1477,12 +1264,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "three-d-secure",
       "merchant-of-record"
     ],
-    "guides": [
-      "fbo-account-explained",
-      "marketplace-payouts",
-      "wallet-top-up",
-      "stablecoin-on-off-ramp"
-    ],
     "sources": [
       {
         "label": "FDIC compliance and consumer resources",
@@ -1541,11 +1322,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "reconciliation",
       "kyc-aml"
     ],
-    "guides": [
-      "marketplace-payouts",
-      "fbo-account-explained",
-      "how-a-refund-works"
-    ],
     "sources": [
       {
         "label": "Consumer Financial Protection Bureau",
@@ -1595,12 +1371,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "escrow",
       "interchange",
       "chargeback"
-    ],
-    "guides": [
-      "card-tap-to-settlement",
-      "marketplace-payouts",
-      "fbo-account-explained",
-      "payroll-via-ach"
     ],
     "sources": [
       {
@@ -1656,12 +1426,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "fbo-account",
       "escrow",
       "rtgs"
-    ],
-    "guides": [
-      "ach-credit-vs-debit",
-      "cross-border-wire",
-      "marketplace-payouts",
-      "instant-payments-explained"
     ],
     "sources": [
       {
@@ -1723,10 +1487,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "float",
       "remittance"
     ],
-    "guides": [
-      "cross-border-wire",
-      "instant-payments-explained"
-    ],
     "sources": [
       {
         "label": "Lynx high-value payment system",
@@ -1756,12 +1516,7 @@ export const GLOSSARY: GlossaryTerm[] = [
       "US",
       "EU",
       "global"
-    ],
-    "seeIt": {
-      "seedId": "lynx-wire-ca",
-      "select": { "kind": "edge", "id": "e3" },
-      "label": "opens Lynx, Canada's RTGS, with the gross settlement leg selected"
-    }
+    ]
   },
   {
     "slug": "iso-20022",
@@ -1771,8 +1526,8 @@ export const GLOSSARY: GlossaryTerm[] = [
       "structured payment messaging",
       "pacs / pain / camt messages"
     ],
-    "short": "A shared, structured messaging standard that lets payment systems carry richer, well-labeled data.",
-    "plain": "ISO 20022 is an international standard for the format of payment messages, the instructions banks and systems send to each other. Older formats packed limited data into rigid fields, while ISO 20022 uses structured, clearly labeled fields that can carry much more detail, such as full party names, addresses, and which invoice a payment relates to. This is a message-layer standard: it shapes how instructions are described and routed, not how the actual funds move. Many modern and modernizing rails have adopted it, including high-value and instant systems, because better-structured data improves automation, compliance screening, and reconciliation.",
+    "short": "A shared, structured messaging standard that lets payment systems carry richer, well-labelled data.",
+    "plain": "ISO 20022 is an international standard for the format of payment messages, the instructions banks and systems send to each other. Older formats packed limited data into rigid fields, while ISO 20022 uses structured, clearly labelled fields that can carry much more detail, such as full party names, addresses, and which invoice a payment relates to. This is a message-layer standard: it shapes how instructions are described and routed, not how the actual funds move. Many modern and modernizing rails have adopted it, including high-value and instant systems, because better-structured data improves automation, compliance screening, and reconciliation.",
     "inAFlow": "ISO 20022 lives on the message legs of a diagram, the instructions and confirmations passing between banks and systems. The money leg still settles separately on the underlying rail; ISO 20022 just makes the accompanying instruction richer and easier to match to records.",
     "flowLayer": "message",
     "misconceptions": [
@@ -1792,10 +1547,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "correspondent-bank",
       "remittance",
       "settlement"
-    ],
-    "guides": [
-      "cross-border-wire",
-      "instant-payments-explained"
     ],
     "sources": [
       {
@@ -1822,12 +1573,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "bank",
     "jurisdiction": [
       "global"
-    ],
-    "seeIt": {
-      "seedId": "sepa-instant-eu",
-      "select": { "kind": "edge", "id": "e2" },
-      "label": "opens a SEPA instant example with its pacs.008 message leg selected"
-    }
+    ]
   },
   {
     "slug": "remittance",
@@ -1860,11 +1606,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "kyc-aml",
       "float",
       "rtgs"
-    ],
-    "guides": [
-      "remittance-explained",
-      "cross-border-wire",
-      "stablecoin-on-off-ramp"
     ],
     "sources": [
       {
@@ -1923,9 +1664,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "settlement",
       "chargeback"
     ],
-    "guides": [
-      "eft-and-pads-explained"
-    ],
     "sources": [
       {
         "label": "Rule H1, Pre-Authorized Debits (PADs)",
@@ -1952,12 +1690,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "eft",
     "jurisdiction": [
       "CA"
-    ],
-    "seeIt": {
-      "seedId": "pad-debit-ca",
-      "select": { "kind": "edge", "id": "e3" },
-      "label": "opens the Canadian pre-authorized debit example with the debit exchange leg selected"
-    }
+    ]
   },
   {
     "slug": "eft-aft",
@@ -1991,9 +1724,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "settlement",
       "odfi"
     ],
-    "guides": [
-      "eft-and-pads-explained"
-    ],
     "sources": [
       {
         "label": "Standard 005, Standards for the Exchange of Financial Data on AFT Files",
@@ -2020,12 +1750,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "eft",
     "jurisdiction": [
       "CA"
-    ],
-    "seeIt": {
-      "seedId": "acss-eft-aft-ca",
-      "select": { "kind": "edge", "id": "e2" },
-      "label": "opens the Canadian EFT batch example with the AFT items exchange leg selected"
-    }
+    ]
   },
   {
     "slug": "acss",
@@ -2056,9 +1781,6 @@ export const GLOSSARY: GlossaryTerm[] = [
       "clearing",
       "settlement"
     ],
-    "guides": [
-      "eft-and-pads-explained"
-    ],
     "sources": [
       {
         "label": "Retail batch payment system (ACSS)",
@@ -2078,12 +1800,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "eft",
     "jurisdiction": [
       "CA"
-    ],
-    "seeIt": {
-      "seedId": "acss-eft-aft-ca",
-      "select": { "kind": "edge", "id": "e5" },
-      "label": "opens the Canadian EFT batch example with the next-day net settlement leg selected"
-    }
+    ]
   },
   {
     "slug": "lynx",
@@ -2133,12 +1850,7 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "wire",
     "jurisdiction": [
       "CA"
-    ],
-    "seeIt": {
-      "seedId": "lynx-wire-ca",
-      "select": { "kind": "edge", "id": "e3" },
-      "label": "opens Lynx, Canada's high-value wire, with the gross settlement leg selected"
-    }
+    ]
   },
   {
     "slug": "rtr",
@@ -2148,14 +1860,14 @@ export const GLOSSARY: GlossaryTerm[] = [
       "Canada's real-time payment system",
       "real-time rail"
     ],
-    "short": "Canada's instant payment system, still in delivery: real-time credit pushes settling in central bank money, launch targeted for Q4 2026.",
-    "plain": "The Real-Time Rail is Payments Canada's coming instant rail: account to account credit pushes that clear and settle in real time, around the clock, every day of the year, carrying data-rich ISO 20022 messages, with settlement finality in central bank money across dedicated accounts at the Bank of Canada. As of mid 2026 it has not launched: the exchange component, built by Interac, was completed in 2023; the clearing and settlement component went into testing after the technical build finished in Q3 2025; and Payments Canada is targeting launch in Q4 2026, a date that has slipped before. The design includes a centralized fraud service from day one. Until it goes live, Canada's fast consumer transfers run on Interac e-Transfer and scheduled payments run on the EFT batch rail.",
+    "short": "Canada's instant payment system, still in delivery: real-time credit pushes settling in central bank money, phased launch beginning Q4 2026.",
+    "plain": "The Real-Time Rail is Payments Canada's coming instant rail: account to account credit pushes that clear and settle in real time, around the clock, every day of the year, carrying data-rich ISO 20022 messages, with settlement finality in central bank money across dedicated accounts at the Bank of Canada. As of September 2026 it has not launched: the exchange component, built by Interac, was completed in 2023; the clearing and settlement component went into testing after the technical build finished in Q3 2025; the RTR By-law and Rules came into force on 24 August 2026; and Payments Canada plans a phased launch beginning in Q4 2026 (initial direct participants first, then Interac e-Transfer clearing and settlement migration through 2027), a schedule that has slipped before. The design includes a centralized fraud service from day one. Until it goes live, Canada's fast consumer transfers run on Interac e-Transfer and scheduled payments run on the EFT batch rail.",
     "inAFlow": "In the intended design, a credit push clears in real time over the RTR and each payment settles immediately in central bank money: the sending bank's RTR settlement balance at the Bank of Canada is debited, the receiving bank's is credited, and the recipient's bank makes funds available within seconds. Draw it as a design, not a production flow, until launch.",
     "flowLayer": "money",
     "misconceptions": [
       {
         "claim": "The RTR is live, e-Transfers already run on it.",
-        "reality": "As of mid 2026 the RTR has not launched; Payments Canada targets Q4 2026 and the timeline has moved more than once. Interac e-Transfer is a separate service that runs today over Interac's own platform. Interac did build the RTR's exchange component, which is where the confusion comes from."
+        "reality": "As of September 2026 the RTR has not launched; Payments Canada plans a phased launch from Q4 2026 (full participation through 2027) and the timeline has moved more than once. Interac e-Transfer is a separate service that runs today over Interac's own platform. Interac did build the RTR's exchange component, which is where the confusion comes from."
       },
       {
         "claim": "Mastercard's Vocalink is building the RTR's clearing and settlement.",
@@ -2195,11 +1907,6 @@ export const GLOSSARY: GlossaryTerm[] = [
     "railFamily": "rtp",
     "jurisdiction": [
       "CA"
-    ],
-    "seeIt": {
-      "seedId": "rtr-instant-ca",
-      "select": { "kind": "edge", "id": "e3" },
-      "label": "opens the RTR design example, the rail is still in delivery, with the central bank settlement leg selected"
-    }
+    ]
   }
 ];

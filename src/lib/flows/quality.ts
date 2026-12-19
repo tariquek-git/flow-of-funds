@@ -1,8 +1,9 @@
 import type { FlowOfFunds } from "@/lib/schema/flow";
 import { validateFlow } from "@/lib/schema/validate";
+import { checkTraps, trapUserSentences } from "@/lib/flows/traps";
 
 export type QualityCheck = {
-  id: "structure" | "money" | "timing" | "evidence";
+  id: "structure" | "money" | "accuracy" | "timing" | "evidence";
   label: string;
   detail: string;
   status: "pass" | "review";
@@ -21,6 +22,7 @@ export function assessFlowQuality(flow: FlowOfFunds): QualityCheck[] {
   );
   const timedMoneyEdges = timingEdges.filter((edge) => !!edge.timing?.trim());
   const curatedTemplate = flow.metadata.source === "seed";
+  const traps = checkTraps(flow);
 
   return [
     {
@@ -34,6 +36,14 @@ export function assessFlowQuality(flow: FlowOfFunds): QualityCheck[] {
       label: "Money path",
       detail: moneyEdges.length ? `${moneyEdges.length} value-moving legs found.` : "No value-moving leg is labelled.",
       status: moneyEdges.length ? "pass" : "review",
+    },
+    {
+      id: "accuracy",
+      label: "Core mechanics",
+      detail: traps.length
+        ? trapUserSentences(traps, flow).join(" ")
+        : "No known payments-accuracy traps detected (settlement model, messaging vs money, card phases).",
+      status: traps.length ? "review" : "pass",
     },
     {
       id: "timing",
@@ -50,7 +60,7 @@ export function assessFlowQuality(flow: FlowOfFunds): QualityCheck[] {
       id: "evidence",
       label: "Source posture",
       detail: curatedTemplate
-        ? "Curated library template with source links; claim-by-claim review is still required."
+        ? "Curated library example with source links; claim-by-claim review is still required."
         : "AI-touched flow: verify assumptions before external use.",
       status: "review",
     },

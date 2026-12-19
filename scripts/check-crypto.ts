@@ -1,22 +1,17 @@
 /**
  * Crypto/stablecoin seed health check — offline, no AI, no browser.
- * Two guards:
- *   1. Geometry: the 4 crypto seeds lay out cleanly (no overlap, in-band,
- *      distinct edge endpoints, muted Circle governance legs survive layout).
- *      Mirrors the real layout contract in src/lib/diagram/layout.ts.
- *   2. Discoverability: the real public homepage showcase includes a crypto or
- *      stablecoin scenario whose direct seed exists. This guards the rendered
- *      product contract instead of a disconnected typewriter fixture.
+ * Geometry: the 4 crypto seeds lay out cleanly (no overlap, in-band, distinct
+ * edge endpoints, muted Circle governance legs survive layout). Mirrors the
+ * real layout contract in src/lib/diagram/layout.ts.
  * Run from repo root: npx tsx scripts/check-crypto.ts
  */
 import { layoutFlow } from "../src/lib/diagram/layout";
 import { FLOW_CATALOG } from "../src/lib/flows/catalog";
-import { SHOWCASE_SCENARIOS } from "../src/lib/flows/showcase";
 import type { DetailLevel } from "../src/lib/state/store";
 import type { FoFNode } from "../src/lib/schema/flow";
 
 // Must match DIMS in layout.ts (standard row). A drift fails invariant 2 loudly.
-const STD = { w: 224, h: 96, lanePad: 92 };
+const STD = { w: 200, h: 72, lanePad: 92 };
 
 const CRYPTO_SEEDS = [
   "usdc-onchain-payment",
@@ -115,25 +110,8 @@ for (const id of CRYPTO_SEEDS) {
   if (failures === before) console.log(`  ✓ ${id}: ${partyNodes.length} nodes, ${bandNodes.length} bands, ${edges.length} edges`);
 }
 
-// 5. Discoverability: the actual public showcase must visibly include a direct
-//    crypto/stablecoin template load (instant, deterministic, no AI spend).
-console.log("\nDiscoverability (public stablecoin showcase points to a real seed):");
-const cryptoShowcase = SHOWCASE_SCENARIOS.filter((scenario) =>
-  /usdc|crypto|stablecoin/i.test(`${scenario.category} ${scenario.question} ${scenario.outcome}`),
-);
-if (cryptoShowcase.length === 0) fail("landing", "no crypto or stablecoin scenario is visible in SHOWCASE_SCENARIOS");
-for (const scenario of cryptoShowcase) {
-  if (!FLOW_CATALOG[scenario.seedId]) {
-    fail("landing", `"${scenario.question}" points to missing seed "${scenario.seedId}"`);
-  } else if (!(CRYPTO_SEEDS as readonly string[]).includes(scenario.seedId)) {
-    fail("landing", `"${scenario.question}" points to non-crypto seed "${scenario.seedId}"`);
-  } else {
-    console.log(`  ✓ "${scenario.question}" → ${scenario.seedId}`);
-  }
-}
-
 if (failures) {
   console.error(`\n${failures} failure(s)`);
   process.exit(1);
 }
-console.log("\nAll crypto seeds lay out cleanly and the public stablecoin showcase resolves.");
+console.log("\nAll crypto seeds lay out cleanly.");

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 /**
  * Single source of truth for "are we on a phone-sized viewport". The
- * DesktopNudge, WelcomeOverlay, the canvas fit, RotateHint, and the store's
+ * canvas fit and the store's
  * detail/legend defaults all branch on this one signal.
  *
  * "Mobile" = small in EITHER dimension: narrow (Tailwind's `md`, 768px → portrait

@@ -1,93 +1,325 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { LONG_WAIT_LINE, TOPIC_LINES, WAIT_LINE, WAIT_STAGES, WAIT_TITLE, type ThinkingTopic } from "@/content/thinking-lines";
+import { QUIP_ROTATE_MS, WAITING_QUIPS, WIRE_ONLY_QUIPS } from "@/content/waiting-quips";
+import { useStudio } from "@/lib/state/store";
+import {
+  ANNOUNCE_EVERY_MS,
+  LONG_WAIT_MS,
+  elapsedLabel,
+  narrate,
+  narrateCounts,
+  waitStage,
+  type ThinkingRun,
+} from "@/lib/thinking/narration";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
+import { NorthMark } from "./FintechNorthMark";
 
 /**
- * "The AI is working, it's not stuck" affordance, shown only until the first
- * node lands. With incremental op emit (openai.ts) the first parties now paint a
- * few seconds in, so this card is brief; a big flow still keeps building live on
- * the canvas afterwards (chat carries its own elapsed timer). Three honest
- * signals cover the short blank window:
+ * The waiting experience while the studio draws (owner, 2026-10-01; calmer
+ * on 2026-11-09).
  *
- *  1. an ELAPSED COUNTER — the one cue that survives prefers-reduced-motion and
- *     can't be mistaken for a loop: numbers ticking up = definitely alive;
- *  2. ESCALATING, honest copy keyed to how long it's run, so a long wait reads
- *     as "big flow, still going" and never as "frozen";
- *  3. an indeterminate sweep bar (motion only) as the familiar "in progress" cue.
+ *  - One steady line (WAIT_LINE in thinking-lines.ts). The old asides
+ *    (src/content/thinking-lines.ts) are no longer shown; the canvas panel
+ *    shows one payments quip at a time instead (src/content/waiting-quips.ts),
+ *    never announced.
+ *  - Stages: on a new diagram, three stages read off the real stream
+ *    (waitStage: finding the parties, drawing the money legs, writing the
+ *    answer), never advanced on a timer. Other turns (an edit, a question)
+ *    keep the stream narration (lib/thinking/narration.ts).
+ *  - Counts: "5 parties · 4 legs", straight from the stream.
+ *  - Elapsed: a quiet "0:23" after 15s; at 40s a plain reassurance line.
  *
- * Both surfaces mount only while a turn is in flight and unmount when it lands,
- * so the counter resets itself each generation with no external state.
+ * On the canvas, a new diagram gets a large centred panel that fades out as
+ * the first boxes land (FlowCanvas). The cue is the product's motif, the
+ * NorthMark with the cobalt coin breathing on it.
+ *
+ * Reduced motion: the coin sits still and nothing fades. Screen readers hear
+ * the stages through ThinkingAnnouncer (one polite, throttled live region),
+ * never through these visual surfaces.
  */
 
-/** Seconds since this hook first mounted, ticking once a second. */
-function useElapsedSeconds(): number {
-  const [s, setS] = useState(0);
+/** Wall clock, ticking once a second while `active`. */
+function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const id = setInterval(() => setS((p) => p + 1), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return s;
+    if (!active) return;
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const id = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
+  }, [active]);
+  return now;
 }
 
-export function formatElapsed(s: number): string {
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+/** Hold each value on screen for at least `ms` so a burst of ops (dozens a
+ *  second in a fast stream) reads as steady progress, not flicker. Always
+ *  settles on the latest value. */
+function useHeld(value: string, ms: number): string {
+  const [shown, setShown] = useState(value);
+  const lastAt = useRef(0);
+  useEffect(() => {
+    if (value === shown) return;
+    const wait = Math.max(0, lastAt.current + ms - Date.now());
+    const t = setTimeout(() => {
+      lastAt.current = Date.now();
+      setShown(value);
+    }, wait);
+    return () => clearTimeout(t);
+  }, [value, shown, ms]);
+  return shown;
 }
 
-// Reassurance that escalates with the wait. Never claims a fixed ETA it can't
-// keep; just sets expectation and, past the anxious minute mark, says plainly
-// that a long wait is normal here.
-function reassurance(s: number): string {
-  if (s < 15) return "Mapping the rails. First parties land in a few seconds.";
-  if (s < 40) return "Drawing every party and leg. Hang tight.";
-  if (s < 75) return "Bigger flow, still working. It's not stuck.";
-  return "A complex one. Still going, give it a moment.";
+export type ThinkingView = {
+  headline: string;
+  /** The current draw stage (0, 1, 2), or null when this turn draws nothing new. */
+  stage: 0 | 1 | 2 | null;
+  /** On a new diagram, the latest real stream event under the current stage
+   *  ("Finding the parties… Interac"), so the reasoning reads as live. */
+  detail: string;
+  /** Rails this run is about, for matching the quips. */
+  topics: readonly ThinkingTopic[];
+  counts: string;
+  elapsed: string | null;
+  longWait: boolean;
+  reduce: boolean;
+};
+
+/** The words for a run right now: the stage on a new diagram, otherwise the
+ *  stream narration. Shared by the surfaces and the announcer. */
+function headlineFor(run: ThinkingRun | null, status: string | null): { stage: 0 | 1 | 2 | null; text: string } {
+  if (run?.drawing) {
+    const stage = waitStage(run);
+    return { stage, text: WAIT_STAGES[stage] };
+  }
+  return { stage: null, text: narrate(run, status) };
 }
 
-/** Tiny "0:14" counter for inline use (the chat thinking indicator). */
-export function ElapsedTimer({ className }: { className?: string }) {
-  const s = useElapsedSeconds();
+/** Everything a waiting surface shows, derived from the store and the clock. */
+export function useThinkingView(): ThinkingView {
+  const busy = useStudio((s) => s.busy);
+  const run = useStudio((s) => s.thinking);
+  const status = useStudio((s) => s.statusMessage);
+  const reduce = usePrefersReducedMotion();
+  const now = useNow(busy);
+  const { stage, text } = headlineFor(run, status);
+  const headline = useHeld(text, reduce ? 0 : 900);
+  const detailText = stage !== null ? narrate(run, status) : "";
+  const detail = useHeld(detailText, reduce ? 0 : 900);
+  const elapsedMs = run ? Math.max(0, now - run.startedAt) : 0;
+  return {
+    headline,
+    stage,
+    detail,
+    topics: run?.topics ?? [],
+    counts: narrateCounts(run),
+    elapsed: elapsedLabel(elapsedMs),
+    longWait: elapsedMs >= LONG_WAIT_MS,
+    reduce,
+  };
+}
+
+/** The chat's in-flight indicator: the coin, the stage or narration,
+ *  elapsed, the steady wait line, counts, and the long-wait line. Not a live
+ *  region (ThinkingAnnouncer is). */
+export function ThinkingStatus() {
+  const v = useThinkingView();
   return (
-    <span className={`tabular-nums ${className ?? ""}`} aria-hidden>
-      {formatElapsed(s)}
-    </span>
+    <>
+      <div className="fof-status flex items-center gap-2 text-[var(--mute)]" data-thinking-status="">
+        <span className={`fof-coin-dot mx-1 shrink-0 ${v.reduce ? "" : "fof-coin-pulse"}`} aria-hidden />
+        <span className="min-w-0 text-[12px] font-normal text-[var(--ink-2)]" data-thinking-headline="">
+          {v.headline}
+        </span>
+        {v.elapsed && (
+          <span className="ml-auto shrink-0 font-[family-name:var(--num)] tabular-nums text-[11px] tabular-nums text-[var(--chrome-text)]" aria-hidden>
+            {v.elapsed}
+          </span>
+        )}
+      </div>
+      {v.stage !== null && <span className="mt-0.5 block text-[11px] text-[var(--mute)]">{WAIT_LINE}</span>}
+      {v.counts && <span className="mt-0.5 block text-[11px] tabular-nums text-[var(--mute)]">{v.counts}</span>}
+      {v.longWait && <span className="mt-1 block text-[11.5px] text-[var(--ink-2)]">{LONG_WAIT_LINE}</span>}
+    </>
   );
 }
 
-/** The chat thinking indicator's ONE line: plain reassurance, tiered by
-    elapsed time. The rotating-joke tier (ThinkingWhimsy) was cut in the
-    Simple-first pass — on desktop it ran at the same time as the on-canvas
-    card's own rotating wait copy, two different gag reels at once, which reads
-    as the tool being clever at the user. Personality now lives in exactly one
-    place (the canvas card's statusMessage rotation); the chat line just says
-    what's happening. */
-export function ThinkingLine({ className }: { className?: string }) {
-  const s = useElapsedSeconds();
-  return <span className={className}>{reassurance(s)}</span>;
+/** Faint role-grid bands behind the generating card, so a long silent stretch
+ *  before the first party still reads as "a diagram is coming" rather than a
+ *  blank page. Mirrors layout v2's tiers (people, banks, network, settlement). */
+export function RoleGridSkeleton() {
+  const bands = ["People", "Banks", "Network", "Settlement"];
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 flex flex-col gap-3 px-[6%] pb-[7%] pt-24 max-md:px-4 max-md:pb-40"
+      aria-hidden
+      data-role-skeleton=""
+    >
+      {bands.map((b) => (
+        <div key={b} className="relative flex-1 rounded-xl border border-dashed border-[var(--line)] bg-[var(--surface-2)]/40">
+          <span className="absolute left-3 top-2 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--mute)]">
+            {b}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
-/** The on-canvas generating card (shown while busy with nothing drawn yet). */
-export function GenerationProgress({ statusMessage }: { statusMessage: string | null }) {
-  const s = useElapsedSeconds();
-  const reduce = usePrefersReducedMotion();
+/** One quip at a time, from a random start, moving on every QUIP_ROTATE_MS.
+ *  Still under reduced motion (no rotation, no fade). Decorative: never in
+ *  the live region. */
+export function quipPool(topics: readonly ThinkingTopic[]): readonly string[] {
+  if (topics.length === 0 || topics.includes("wires")) return WAITING_QUIPS;
+  const general = WAITING_QUIPS.filter((q) => !WIRE_ONLY_QUIPS.has(q));
+  return [...new Set([...topics.flatMap((t) => TOPIC_LINES[t] ?? []), ...general])];
+}
+
+function Quip({ reduce, topics }: { reduce: boolean; topics: readonly ThinkingTopic[] }) {
+  const pool = quipPool(topics);
+  const [index, setIndex] = useState(() => Math.floor(Math.random() * 1000));
+  useEffect(() => {
+    if (reduce) return;
+    const id = setInterval(() => setIndex((i) => i + 1), QUIP_ROTATE_MS);
+    return () => clearInterval(id);
+  }, [reduce]);
+  const text = pool[index % pool.length];
   return (
-    <div className="flex max-w-[80vw] flex-col items-center gap-2.5 rounded-xl border border-[#e4dfd2] bg-white/95 px-5 py-4 text-center shadow-[0_8px_30px_rgba(28,28,28,0.08)]">
-      <div className="flex items-center gap-2.5">
-        <Loader2 size={16} className="animate-spin text-[#1c1c1c]" aria-hidden />
-        <span className="text-[12.5px] font-medium text-[#1c1c1c]">
-          {statusMessage ?? "Drawing your flow…"}
-        </span>
-        <span className="tabular-nums text-[12px] font-semibold text-[#C41E3A]" aria-hidden>
-          {formatElapsed(s)}
-        </span>
+    <p
+      key={text}
+      aria-hidden
+      data-waiting-quip=""
+      className={`${reduce ? "" : "fof-aside-in"} max-w-[22rem] text-[12px] italic leading-snug text-[var(--mute)]`}
+    >
+      {text}
+    </p>
+  );
+}
+
+/** The on-canvas working panel for a new diagram: large, centred and calm.
+ *  The title, the steady wait line, the three stages (done, current, next),
+ *  the counts and the elapsed time. FlowCanvas fades it out as boxes land. */
+export function GenerationProgress() {
+  const v = useThinkingView();
+  const stage = v.stage ?? 0;
+  return (
+    <div
+      className="flex w-[min(26rem,88vw)] flex-col items-center gap-3 rounded-2xl border border-[var(--line)] bg-[var(--surface)]/95 px-6 py-6 text-center shadow-[var(--shadow-md)]"
+      data-generation-card=""
+    >
+      <NorthMark size={40} coin={v.reduce ? true : "pulse"} className="shrink-0" />
+      <div>
+        <p className="text-[17px] font-semibold tracking-tight text-[var(--ink)]">{WAIT_TITLE}</p>
+        <p className="mt-0.5 text-[13px] text-[var(--mute)]">{WAIT_LINE}</p>
       </div>
-      {!reduce && (
-        <div className="h-[3px] w-44 overflow-hidden rounded-full bg-[#ede7da]" aria-hidden>
-          <div className="fof-gen-sweep h-full w-2/5 rounded-full bg-[#C41E3A]/70" />
-        </div>
+      {v.stage !== null ? (
+        <ol className="flex w-full flex-col gap-1.5 text-left text-[13px]" data-wait-stages="">
+          {WAIT_STAGES.map((label, i) => (
+            <li
+              key={label}
+              aria-current={i === stage ? "step" : undefined}
+              className={`flex items-start gap-2.5 ${i === stage ? "font-semibold text-[var(--ink)]" : i < stage ? "text-[var(--ink-2)]" : "text-[var(--mute)]"}`}
+            >
+              <span
+                aria-hidden
+                className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[11px] ${
+                  i < stage ? "border-[var(--ink-2)] bg-[var(--ink-2)] text-[var(--surface)]" : i === stage ? "border-[var(--ink)]" : "border-[var(--line-2)]"
+                }`}
+              >
+                {i < stage ? "✓" : i + 1}
+              </span>
+              <span className="min-w-0">
+                {label}
+                {i === stage && v.detail && v.detail !== label && (
+                  <span className="mt-0.5 block truncate text-[11.5px] font-normal text-[var(--mute)]" data-thinking-detail="">
+                    {v.detail}
+                  </span>
+                )}
+              </span>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="text-[13px] font-medium text-[var(--ink)]" data-thinking-headline="">
+          {v.headline}
+        </p>
       )}
-      <span className="text-[10.5px] font-medium text-[#6b6b66]">{reassurance(s)}</span>
+      <p className="flex gap-3 text-[11.5px] tabular-nums text-[var(--mute)]">
+        {v.counts && <span>{v.counts}</span>}
+        {v.elapsed && <span aria-hidden className="font-[family-name:var(--num)] tabular-nums">{v.elapsed}</span>}
+      </p>
+      {v.longWait && <p className="text-[12px] text-[var(--ink-2)]">{LONG_WAIT_LINE}</p>}
+      <Quip reduce={v.reduce} topics={v.topics} />
+    </div>
+  );
+}
+
+/** A compact pill over the canvas once parties are drawing, for when the
+ *  chat panel (which carries the full status) is collapsed. */
+export function ThinkingPill() {
+  const v = useThinkingView();
+  return (
+    <div
+      className="pointer-events-none flex max-w-[min(34rem,90vw)] items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)]/95 px-3.5 py-1.5 text-[11.5px] shadow-sm"
+      data-thinking-pill=""
+    >
+      <NorthMark size={16} coin={v.reduce ? true : "pulse"} className="shrink-0" />
+      <span className="min-w-0 truncate font-medium text-[var(--ink)]">{v.headline}</span>
+      {v.counts && <span className="shrink-0 tabular-nums text-[var(--mute)]">{v.counts}</span>}
+      {v.elapsed && (
+        <span className="shrink-0 tabular-nums text-[var(--mute)]" aria-hidden>
+          {v.elapsed}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The one live region for the narration: polite, atomic, and throttled to one
+ * announcement every ANNOUNCE_EVERY_MS, always catching up to the latest line,
+ * so a fast stream never floods a screen reader. Asides are never announced.
+ * The long-wait reassurance is announced once per run.
+ */
+export function ThinkingAnnouncer() {
+  const busy = useStudio((s) => s.busy);
+  const run = useStudio((s) => s.thinking);
+  const status = useStudio((s) => s.statusMessage);
+  const now = useNow(busy);
+  const longWait = busy && !!run && now - run.startedAt >= LONG_WAIT_MS;
+  // A new diagram announces its stage (with the wait line on the first);
+  // other turns announce the stream narration, throttled as before.
+  const head = busy ? headlineFor(run, status) : null;
+  const narration = !head ? "" : head.stage === 0 ? `${WAIT_TITLE} ${WAIT_LINE}. ${head.text}.` : head.stage !== null ? `${head.text}.` : head.text;
+  const [message, setMessage] = useState("");
+  const lastAt = useRef(0);
+  const said = useRef({ narration: "", long: false });
+  useEffect(() => {
+    let next: string | null = null;
+    if (!busy) {
+      said.current = { narration: "", long: false };
+      lastAt.current = 0;
+      if (message) next = "";
+    } else if (longWait && !said.current.long) next = LONG_WAIT_LINE;
+    else if (narration !== said.current.narration) next = narration;
+    if (next === null) return;
+    const line = next;
+    const wait = line ? Math.max(0, lastAt.current + ANNOUNCE_EVERY_MS - Date.now()) : 0;
+    const t = setTimeout(() => {
+      if (line === LONG_WAIT_LINE) said.current.long = true;
+      else if (line) said.current.narration = line;
+      lastAt.current = line ? Date.now() : 0;
+      setMessage(line);
+    }, wait);
+    return () => clearTimeout(t);
+  }, [busy, narration, longWait, message]);
+  return (
+    <div role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-thinking-announcer="">
+      {message}
     </div>
   );
 }

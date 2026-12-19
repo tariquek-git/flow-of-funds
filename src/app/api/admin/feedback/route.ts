@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminSecret, isAdmin } from "@/lib/admin";
-import { fofRpc, supabaseEnabled } from "@/lib/supabase";
+import { adminApiGuard, adminSecret } from "@/lib/admin";
+import { dbEnabled, fofRpc } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -13,15 +13,14 @@ type FeedbackRow = { id: string; created_at: string; payload: unknown };
  * UI shows a calm empty state.
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  if (!(await isAdmin())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = await adminApiGuard(req);
+  if (denied) return denied;
 
   const sp = req.nextUrl.searchParams;
   const limit = Math.min(200, Math.max(1, Number(sp.get("limit")) || 50));
   const offset = Math.max(0, Number(sp.get("offset")) || 0);
 
-  if (!supabaseEnabled()) {
+  if (!dbEnabled()) {
     return NextResponse.json({ feedback: [], pending: true, limit, offset });
   }
 

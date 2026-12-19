@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GATE_COOKIE, constantTimeEqual, gateToken } from "@/lib/gate";
+import { hasLiveAiKey } from "@/lib/agent/models";
+import { legacyExampleRedirect } from "@/lib/flows/legacyLinks";
 
 /**
  * Shared-secret gate for deployed environments. The gate exists to protect a
@@ -14,6 +16,13 @@ import { GATE_COOKIE, constantTimeEqual, gateToken } from "@/lib/gate";
  */
 
 export async function middleware(req: NextRequest) {
+  // Old example links (/examples, /examples/<id>, ?seed=<id>) keep working:
+  // a permanent redirect to the studio with that payment's prompt, which the
+  // tool then draws live. Runs before the gate so the destination is the same
+  // in every mode (a gated studio then asks for the passphrase as usual).
+  const legacy = legacyExampleRedirect(req.nextUrl.pathname, req.nextUrl.searchParams);
+  if (legacy) return NextResponse.redirect(new URL(legacy, req.nextUrl.origin), 308);
+
   // PUBLIC MODE: when FOF_PUBLIC=1 the tool is intentionally open — no tester
   // passphrase — and the entire gate below (including the !secret fail-closed
   // 503) is bypassed. /admin + /api/admin/* are UNAFFECTED: they enforce their
@@ -22,6 +31,15 @@ export async function middleware(req: NextRequest) {
   // rate limits, the daily $ kill-switch, and (when keyed) Cloudflare Turnstile.
   // To restore the passphrase gate: unset FOF_PUBLIC (or set 0), keep FOF_GATE_SECRET.
   if (process.env.FOF_PUBLIC === "1") {
+    // There is no passphrase in public mode, so the unlock page has nothing to
+    // do. Send anyone with an old /unlock bookmark or link straight to the
+    // studio (temporary redirect: it is only true while the flag is on).
+    if (req.nextUrl.pathname === "/unlock") {
+      const url = req.nextUrl.clone();
+      url.pathname = "/studio";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
     return NextResponse.next();
   }
 
@@ -30,13 +48,7 @@ export async function middleware(req: NextRequest) {
   // identically, so the cookie it sets with gateToken(trimmed) validates here.
   const secret = process.env.FOF_GATE_SECRET?.trim();
   if (!secret) {
-    const hasLiveKey = !!(
-      process.env.ANTHROPIC_API_KEY ||
-      process.env.ANTHROPIC_AUTH_TOKEN ||
-      process.env.OPENAI_API_KEY ||
-      process.env.DEEPSEEK_API_KEY
-    );
-    if (process.env.VERCEL && hasLiveKey) {
+    if (process.env.VERCEL && hasLiveAiKey()) {
       return new NextResponse(
         "Flow of Funds is locked: a live AI key is set but no FOF_GATE_SECRET. Set the gate secret (to protect spend) or remove the key to run the open fixture demo.",
         { status: 503 },
@@ -55,7 +67,7 @@ export async function middleware(req: NextRequest) {
   // below (page → /unlock, API → 401).
   //
   // `/` is the public landing (FinTechNorth consolidation Stage 2): it carries
-  // the prompt box + example chips that hand off to `/studio?q=…`, and the gate
+  // the prompt box that hands off to `/studio?q=…`, and the gate
   // preserves ?q on the way through. The landing itself spends nothing, so it is
   // safe to expose.
   //
@@ -70,6 +82,7 @@ export async function middleware(req: NextRequest) {
     "/api/health",
     "/privacy",
     "/terms",
+    "/about", // who built it, why, contact (static, no spend)
     "/robots.txt",
     "/sitemap.xml",
     "/admin",
@@ -85,9 +98,10 @@ export async function middleware(req: NextRequest) {
   // unfurlers without the gate (the link-preview image lives here). These are
   // inert files, no spend, so an exact-name allow-list is safe.
   const PUBLIC_ASSETS = new Set([
-    "/og-image.png",
     "/apple-touch-icon.png",
     "/manifest.webmanifest",
+    // RFC 9116 security contact: must be fetchable by anyone, locked or not.
+    "/.well-known/security.txt",
     // Brand Polaris favicon + PWA install icons must load on a locked tab.
     // (favicon.ico is already excluded by the matcher below.)
     "/icon.svg",
@@ -98,14 +112,6 @@ export async function middleware(req: NextRequest) {
   ]);
   if (
     PUBLIC.includes(pathname) ||
-    // Public knowledge layer: the glossary + guides at /learn are ungated, SEO
-    // content (no spend) — the whole subtree is open, like the landing.
-    pathname === "/learn" ||
-    pathname.startsWith("/learn/") ||
-    // Rail compare (/compare and /compare/[id]): the same kind of ungated, SEO
-    // content layer (no spend) as /learn, so open the whole subtree too.
-    pathname === "/compare" ||
-    pathname.startsWith("/compare/") ||
     PUBLIC_ASSETS.has(pathname) ||
     pathname.startsWith("/opengraph-image")
   ) {
@@ -132,7 +138,7 @@ export async function middleware(req: NextRequest) {
   }
 
   if (pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: "Locked — open the app and unlock it first" }, { status: 401 });
+    return NextResponse.json({ error: "Locked. Open the app and unlock it first." }, { status: 401 });
   }
   // Preserve where they were headed (e.g. a landing-page handoff `/?q=…`) so
   // unlocking drops them straight into that destination instead of a blank

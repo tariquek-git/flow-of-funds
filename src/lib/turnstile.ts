@@ -2,6 +2,14 @@ const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverif
 
 /**
  * Cloudflare Turnstile bot check for /api/agent. DORMANT + FAIL-OPEN by design:
+ *
+ * LAUNCH REQUIREMENT (security review H2): set NEXT_PUBLIC_TURNSTILE_SITE_KEY and
+ * TURNSTILE_SECRET_KEY before a public launch. Without them the same-origin
+ * Origin check is the only browser signal and any script can forge Origin, so
+ * per-IP limits plus the daily cap are all that stand in front of the paid key.
+ * Set TURNSTILE_ALLOWED_HOSTNAMES (e.g. flows.fintechnorth.ca) to pin the
+ * hostname check; it otherwise defaults to the request Host.
+ *
  * the feature only exists when BOTH the public site key and the server secret
  * are set. With either unset, `turnstileEnabled()` is false and the route skips
  * verification entirely — the tool behaves exactly as it did before Turnstile
@@ -44,9 +52,30 @@ type SiteverifyResult = {
  * backstop either way. (To prefer availability on a Cloudflare outage, change
  * the catch below to `return { ok: true }`.)
  */
+/**
+ * Hostnames a Turnstile token may have been issued on (security review H2/L7).
+ * TURNSTILE_ALLOWED_HOSTNAMES (comma-separated) wins; otherwise the request's
+ * own Host header (port stripped). A token solved on another site that reuses
+ * our public site key is refused. Returns [] when nothing is known, in which
+ * case the check is skipped (only possible for a Host-less request).
+ */
+export function turnstileAllowedHostnames(requestHost?: string | null): string[] {
+  const env = (process.env.TURNSTILE_ALLOWED_HOSTNAMES ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (env.length) return env;
+  const h = (requestHost ?? "").trim().toLowerCase().replace(/:\d+$/, "");
+  return h ? [h] : [];
+}
+
 export async function verifyTurnstile(
   token: unknown,
   remoteIp?: string | null,
+  /** Request Host header, used for the siteverify hostname check. */
+  requestHost?: string | null,
+  /** Test seam: defaults to the global fetch. */
+  fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   // Dormant: no keys → no-op, behave exactly as today.
   if (!turnstileEnabled()) return { ok: true };
@@ -67,7 +96,7 @@ export async function verifyTurnstile(
     form.set("response", token);
     if (remoteIp) form.set("remoteip", remoteIp);
 
-    const res = await fetch(SITEVERIFY_URL, {
+    const res = await fetchImpl(SITEVERIFY_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form,
@@ -76,7 +105,14 @@ export async function verifyTurnstile(
     if (!res.ok) return { ok: false, reason: `siteverify-http-${res.status}` };
 
     const data = (await res.json()) as SiteverifyResult;
-    if (data.success) return { ok: true };
+    if (data.success) {
+      // Hostname binding: a valid token minted on some other site (our site key
+      // is public) must not unlock this API.
+      const allowed = turnstileAllowedHostnames(requestHost);
+      const got = (data.hostname ?? "").toLowerCase();
+      if (allowed.length && !allowed.includes(got)) return { ok: false, reason: "hostname-mismatch" };
+      return { ok: true };
+    }
     return { ok: false, reason: (data["error-codes"] ?? ["verify-failed"]).join(",") };
   } catch {
     // Enabled but Cloudflare unreachable/timed out → fail closed (see policy above).

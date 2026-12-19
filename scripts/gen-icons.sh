@@ -29,26 +29,7 @@ cp "$SRC/icon.master.svg" "$OUT/icon.svg"
 magick -background none -density 384 "$SRC/icon.master.svg" -resize 64x64 \
   -define icon:auto-resize=48,32,16 src/app/favicon.ico
 
-# Open Graph share card (1200x630). Composited: cream gradient + the tilted mark
-# (rendered transparent) + text via -annotate. ImageMagick's SVG renderer mangles
-# gradients/text, so text is drawn here with explicit macOS font files.
-OG_REG="/System/Library/Fonts/Helvetica.ttc"
-OG_MONO="/System/Library/Fonts/SFNSMono.ttf"
-if [ -f "$SRC/og-mark.svg" ] && [ -f "$OG_REG" ]; then
-  OG_TMP="$(mktemp -t ogmark).png"
-  magick -background none -density 430 "$SRC/og-mark.svg" -resize 430x430 "$OG_TMP"
-  magick -size 1200x630 gradient:'#F4F0E6-#FBF9F3' \
-    -fill '#C41E3A' -draw 'rectangle 0,0 1200,8' \
-    "$OG_TMP" -gravity West -geometry +70+0 -composite \
-    -gravity NorthWest \
-    -font "$OG_REG" -fill '#C41E3A' -pointsize 26 -kerning 5 -annotate +610+170 'FINTECH NORTH' \
-    -kerning 0 -fill '#1C1C1C' -pointsize 78 -annotate +604+218 'Flow of Funds' \
-    -fill '#6B6B66' -pointsize 28 -annotate +610+330 'Map how money and messages move.' \
-    -fill '#6B6B66' -pointsize 26 -annotate +610+412 'Curated examples for common payments.' \
-    -fill '#6B6B66' -pointsize 26 -annotate +610+454 'AI-generated flows for custom scenarios.' \
-    -font "$OG_MONO" -fill '#C41E3A' -pointsize 26 -annotate +610+548 'flows.fintechnorth.ca' \
-    "$OUT/og-image.png"
-  rm -f "$OG_TMP"
-fi
+# The default share card is not drawn here: it is rendered dynamically by
+# src/app/opengraph-image.tsx and served at /opengraph-image.
 
 echo "Regenerated icons in $OUT/ and src/app/favicon.ico"

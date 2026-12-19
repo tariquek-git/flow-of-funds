@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { track, GA_MEASUREMENT_ID, posthogEnabled } from "@/lib/analytics";
+import { track, GA_MEASUREMENT_ID } from "@/lib/analytics";
 import type { AnalyticsControlsState } from "@/components/AnalyticsControls";
 import { AnalyticsControls } from "@/components/AnalyticsControls";
+import { mergeFeedbackRows } from "@/lib/feedbackPrompt";
 
 /**
  * Owner-only analytics dashboard for /admin. Read-only: it never edits or
@@ -86,6 +87,8 @@ type Stats = {
   spend_total?: number;
   spend_by_day?: { day: string; usd: number }[];
   feedback_total?: number;
+  /** Internal runs (?internal=1, release checks) left out of every figure above (db 0007). */
+  internal_excluded?: number;
   first_run?: string | null;
   last_run?: string | null;
   by_day?: { day: string; runs?: number; success?: number; error?: number; refused?: number }[];
@@ -94,11 +97,20 @@ type Stats = {
 };
 
 /** A logged feedback submission. Payload mirrors the /api/feedback sink:
- *  { evt, at, sentiment, message, flowTitle, flowId, sessionId, flow, detail, path }. */
+ *  { evt, at, sentiment, message, flowTitle, flowId, sessionId, flow, detail, path }
+ *  plus, from the "Is this right?" prompt: rating, comment, email (optional,
+ *  only for replying), capability, feedbackId, source, isInternal. */
 type FeedbackPayload = {
   at?: string;
   sentiment?: string | null;
   message?: string;
+  rating?: "up" | "down" | null;
+  comment?: string | null;
+  email?: string | null;
+  capability?: string | null;
+  feedbackId?: string | null;
+  source?: string | null;
+  isInternal?: boolean;
   flowTitle?: string | null;
   flowId?: string | null;
   sessionId?: string | null;
@@ -125,34 +137,31 @@ type EventStats = {
 /** System + cost status from /api/admin/status. */
 type SystemStatus = {
   provider?: string;
-  fallbackProvider?: string | null;
+  aiHost?: string | null;
   modelHeavy?: string | null;
   modelLight?: string | null;
-  fallbackModelHeavy?: string | null;
-  fallbackModelLight?: string | null;
+  fallbackModel?: string | null;
+  openRouterPolicy?: {
+    only: string[];
+    allow_fallbacks: boolean;
+    require_parameters: boolean;
+    data_collection: string;
+  } | null;
+  moderationEnabled?: boolean;
+  dailyAuditEnabled?: boolean;
   hasAiKey?: boolean;
   hasGate?: boolean;
   hasAdmin?: boolean;
   store?: string;
+  storeLive?: boolean;
   dailyCapUsd?: number;
   spendTodayUsd?: number;
   pctOfCap?: number;
   overCap?: boolean;
   dataSecretInSync?: boolean | null;
-  deepSeekSpendCapUsd?: number;
-  deepSeekLowBalanceUsd?: number;
-  deepSeekBalance?: {
-    configured: boolean;
-    ok: boolean;
-    isAvailable: boolean | null;
-    currency: string | null;
-    totalBalanceUsd: number | null;
-    grantedBalanceUsd: number | null;
-    toppedUpBalanceUsd: number | null;
-    lowBalance: boolean;
-    overConfiguredCap: boolean;
-    error: string | null;
-  };
+  creditRemainingUsd?: number | null;
+  creditLow?: boolean;
+  creditLowUsd?: number;
 };
 
 type TabKey = "overview" | "conversations" | "feedback" | "clicks" | "dailyAudit" | "system";
@@ -168,22 +177,23 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 
 const OUTCOME_STYLE: Record<string, string> = {
-  success: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-  error: "bg-red-50 text-red-700 ring-red-200",
-  aborted: "bg-amber-50 text-amber-700 ring-amber-200",
+  success: "bg-[var(--surface-2)] text-[var(--ok-text)] ring-[var(--line-2)]",
+  error: "bg-[var(--red-soft)] text-[var(--red-text)] ring-[var(--line-2)]",
+  aborted: "bg-[var(--warn-bg)] text-[var(--warn-text)] ring-[var(--warn-line)]",
   refused: "bg-violet-50 text-violet-700 ring-violet-200",
-  // Client agent_turn abort flavors (store.ts): skip-to-audited jump, a
-  // deliberate user Stop, the silent-stream watchdog, and the spend-cap pause.
+  // Client agent_turn abort flavors (store.ts): a deliberate user Stop, the
+  // silent-stream watchdog and the spend-cap pause. "skipped" (the retired
+  // skip-to-audited jump) stays so older rows keep their colour.
   // All abort family (amber) — keeping them out of the red error bucket is the
   // whole point of the split.
-  skipped: "bg-amber-50 text-amber-700 ring-amber-200",
-  stopped: "bg-amber-50 text-amber-700 ring-amber-200",
-  stalled: "bg-amber-50 text-amber-700 ring-amber-200",
-  paused: "bg-amber-50 text-amber-700 ring-amber-200",
+  skipped: "bg-[var(--warn-bg)] text-[var(--warn-text)] ring-[var(--warn-line)]",
+  stopped: "bg-[var(--warn-bg)] text-[var(--warn-text)] ring-[var(--warn-line)]",
+  stalled: "bg-[var(--warn-bg)] text-[var(--warn-text)] ring-[var(--warn-line)]",
+  paused: "bg-[var(--warn-bg)] text-[var(--warn-text)] ring-[var(--warn-line)]",
 };
 
 function outcomeClass(outcome?: string): string {
-  return OUTCOME_STYLE[outcome ?? ""] ?? "bg-slate-100 text-slate-600 ring-slate-200";
+  return OUTCOME_STYLE[outcome ?? ""] ?? "bg-[var(--surface-2)] text-[var(--mute)] ring-[var(--line)]";
 }
 
 /** Bar fill per outcome — used by the runs-over-time chart and event/feedback
@@ -244,7 +254,7 @@ function VisitorBadge({ visitor }: { visitor?: Visitor | null }) {
   if (!visitor) return null;
   if (visitor.isBot) {
     return (
-      <span className="inline-flex items-center rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+      <span className="inline-flex items-center rounded-full bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--mute)] ring-1 ring-[var(--line)]">
         bot
       </span>
     );
@@ -358,13 +368,18 @@ export function AdminReview() {
   // matches the stored hash — otherwise every panel reads empty with no signal,
   // which is exactly the failure that blanked this page before.
   const [secretSync, setSecretSync] = useState<boolean | null>(null);
+  // Low OpenRouter credit: the site pauses when the balance runs out (2026-09-27).
+  const [lowCredit, setLowCredit] = useState<{ remainingUsd: number; thresholdUsd: number } | null>(null);
   useEffect(() => {
     queueMicrotask(async () => {
       try {
         const res = await fetch("/api/admin/status", { cache: "no-store" });
         if (!res.ok) return;
-        const s = (await res.json()) as { dataSecretInSync?: boolean | null };
+        const s = (await res.json()) as SystemStatus;
         setSecretSync(s.dataSecretInSync ?? null);
+        if (s.creditLow && typeof s.creditRemainingUsd === "number") {
+          setLowCredit({ remainingUsd: s.creditRemainingUsd, thresholdUsd: s.creditLowUsd ?? 5 });
+        }
       } catch {
         // calm — never raise the banner on a transient error
       }
@@ -375,28 +390,35 @@ export function AdminReview() {
     <main className="mx-auto w-[min(1100px,calc(100vw-32px))] flex-1 py-8">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-[22px] font-bold tracking-tight text-[#1c1c1c]">Admin</h1>
-          <p className="mt-1 text-[12px] font-medium text-slate-500">
+          <h1 className="text-[22px] font-bold tracking-tight text-[var(--ink)]">Admin</h1>
+          <p className="mt-1 text-[12px] font-medium text-[var(--mute)]">
             Usage, conversations, feedback, and clicks for Flow of Funds. Read-only.
           </p>
         </div>
       </div>
 
       {secretSync === false && (
-        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[12.5px] leading-relaxed text-red-800">
+        <div className="mt-4 rounded-xl border border-[var(--line-2)] bg-[var(--red-soft)] px-4 py-3 text-[12.5px] leading-relaxed text-[var(--red-text)]">
           <span className="font-semibold">Admin data secret out of sync.</span> The app&rsquo;s{" "}
-          <code className="rounded bg-red-100 px-1 font-mono text-[11.5px]">FOF_ADMIN_SECRET</code>{" "}
+          <code className="rounded bg-[var(--red-soft)] px-1 font-mono text-[11.5px]">FOF_ADMIN_SECRET</code>{" "}
           doesn&rsquo;t match the stored hash, so the panels below read empty even though your data is
           safe. Re-seed{" "}
-          <code className="rounded bg-red-100 px-1 font-mono text-[11.5px]">
+          <code className="rounded bg-[var(--red-soft)] px-1 font-mono text-[11.5px]">
             fof.admin_config.secret_sha256
           </code>{" "}
           to{" "}
-          <code className="rounded bg-red-100 px-1 font-mono text-[11.5px]">
+          <code className="rounded bg-[var(--red-soft)] px-1 font-mono text-[11.5px]">
             sha256(FOF_ADMIN_SECRET)
           </code>{" "}
-          (see <code className="rounded bg-red-100 px-1 font-mono text-[11.5px]">supabase/README.md</code>)
+          (see <code className="rounded bg-[var(--red-soft)] px-1 font-mono text-[11.5px]">db/README.md</code>)
           to restore it.
+        </div>
+      )}
+
+      {lowCredit && (
+        <div className="mt-4 rounded-xl border border-[var(--warn-line)] bg-[var(--warn-bg)] px-4 py-3 text-[12.5px] leading-relaxed text-[var(--warn-text)]">
+          <span className="font-semibold">OpenRouter credit is low: {fmtUsd(lowCredit.remainingUsd)} left.</span>{" "}
+          That is under {fmtUsd(lowCredit.thresholdUsd)}. Top up on OpenRouter, or live diagrams stop when it runs out.
         </div>
       )}
 
@@ -414,7 +436,7 @@ export function AdminReview() {
       <div
         role="tablist"
         aria-label="Admin sections"
-        className="mt-5 flex flex-wrap gap-1.5 rounded-xl border border-[#e4dfd2] bg-white p-1"
+        className="mt-5 flex flex-wrap gap-1.5 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-1"
       >
         {TABS.map((t) => {
           const active = tab === t.key;
@@ -426,8 +448,8 @@ export function AdminReview() {
               onClick={() => setTab(t.key)}
               className={`rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
                 active
-                  ? "bg-[#1c1c1c] text-white"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-[#1c1c1c]"
+                  ? "bg-[var(--go-bg)] text-[var(--go-text)]"
+                  : "text-[var(--mute)] hover:bg-[var(--surface-2)] hover:text-[var(--ink)]"
               }`}
             >
               {t.label}
@@ -476,7 +498,7 @@ type AuditPayload = {
 type AuditRow = { id: string; created_at: string; payload: AuditPayload };
 
 /** Re-checks the last 24h of real, successful generations against schema
- *  validity and a lightweight AI critique — the "did Polaris get anything
+ *  validity and a lightweight AI critique — the "did we get anything
  *  wrong today" view. Runs automatically once a day (Vercel Cron); this tab
  *  just reads what the last run(s) found. See dailyAudit.ts for the checks. */
 function DailyAuditTab() {
@@ -535,33 +557,33 @@ function DailyAuditTab() {
         <Panel>
           <PanelHeader title="Latest run" hint={fmtTime(summaries[0]?.created_at)} />
           {latest.truncated && (
-            <div className="mx-4 mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">
+            <div className="mx-4 mt-3 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-bg)] px-3 py-2 text-[12px] text-[var(--warn-text)]">
               Ran out of time, checked {latest.checked ?? 0} of {latest.totalEligible ?? "?"} eligible
               conversations before stopping. The rest weren&rsquo;t audited today.
             </div>
           )}
-          <div className="grid grid-cols-3 divide-x divide-[#e4dfd2] px-4 py-3 text-center">
+          <div className="grid grid-cols-3 divide-x divide-[var(--line)] px-4 py-3 text-center">
             <div>
-              <div className="text-[20px] font-bold text-[#1c1c1c]">{latest.checked ?? 0}</div>
-              <div className="text-[10.5px] font-medium text-slate-500">
+              <div className="text-[20px] font-bold text-[var(--ink)]">{latest.checked ?? 0}</div>
+              <div className="text-[10.5px] font-medium text-[var(--mute)]">
                 checked{latest.truncated ? ` / ${latest.totalEligible ?? "?"}` : ""}
               </div>
             </div>
             <div>
               <div
-                className={`text-[20px] font-bold ${(latest.schemaFailures ?? 0) > 0 ? "text-red-600" : "text-[#1c1c1c]"}`}
+                className={`text-[20px] font-bold ${(latest.schemaFailures ?? 0) > 0 ? "text-[var(--red-text)]" : "text-[var(--ink)]"}`}
               >
                 {latest.schemaFailures ?? 0}
               </div>
-              <div className="text-[10.5px] font-medium text-slate-500">schema failures</div>
+              <div className="text-[10.5px] font-medium text-[var(--mute)]">schema failures</div>
             </div>
             <div>
               <div
-                className={`text-[20px] font-bold ${(latest.flagged ?? 0) > 0 ? "text-amber-600" : "text-[#1c1c1c]"}`}
+                className={`text-[20px] font-bold ${(latest.flagged ?? 0) > 0 ? "text-[var(--warn-text)]" : "text-[var(--ink)]"}`}
               >
                 {latest.flagged ?? 0}
               </div>
-              <div className="text-[10.5px] font-medium text-slate-500">flagged by critique</div>
+              <div className="text-[10.5px] font-medium text-[var(--mute)]">flagged by critique</div>
             </div>
           </div>
         </Panel>
@@ -575,31 +597,31 @@ function DailyAuditTab() {
             body="Every checked generation from the latest run passed schema validation and the accuracy critique clean."
           />
         ) : (
-          <div className="divide-y divide-[#e4dfd2]">
+          <div className="divide-y divide-[var(--line)]">
             {findings.map((f) => (
               <div key={f.id} className="px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${
                       f.payload.checkKind === "schema"
-                        ? "bg-red-50 text-red-700 ring-red-200"
-                        : "bg-amber-50 text-amber-700 ring-amber-200"
+                        ? "bg-[var(--red-soft)] text-[var(--red-text)] ring-[var(--line-2)]"
+                        : "bg-[var(--warn-bg)] text-[var(--warn-text)] ring-[var(--warn-line)]"
                     }`}
                   >
                     {f.payload.checkKind === "schema" ? "Schema" : "Critique"}
                   </span>
-                  <span className="text-[10.5px] font-medium text-slate-400">
+                  <span className="text-[10.5px] font-medium text-[var(--mute)]">
                     {fmtTime(f.created_at)}
                   </span>
                 </div>
                 {f.payload.flowTitle && (
-                  <p className="mt-1.5 text-[12.5px] font-semibold text-[#1c1c1c]">
+                  <p className="mt-1.5 text-[12.5px] font-semibold text-[var(--ink)]">
                     {f.payload.flowTitle}
                   </p>
                 )}
-                <p className="mt-1 text-[12px] leading-snug text-slate-700">{f.payload.reason}</p>
+                <p className="mt-1 text-[12px] leading-snug text-[var(--ink-2)]">{f.payload.reason}</p>
                 {f.payload.prompt && (
-                  <p className="mt-1 truncate text-[11px] text-slate-400">
+                  <p className="mt-1 truncate text-[11px] text-[var(--mute)]">
                     Prompt: {f.payload.prompt}
                   </p>
                 )}
@@ -662,12 +684,12 @@ function SystemTab() {
         <PanelHeader title="AI spend today vs daily cap" hint="UTC day · the hard kill-switch" />
         <div className="px-4 py-4">
           <div className="flex items-baseline justify-between">
-            <span className="text-[22px] font-bold tabular-nums text-[#1c1c1c]">{fmtUsd(spent)}</span>
-            <span className="text-[12.5px] text-slate-500">
+            <span className="text-[22px] font-bold tabular-nums text-[var(--ink)]">{fmtUsd(spent)}</span>
+            <span className="text-[12.5px] text-[var(--mute)]">
               of {fmtUsd(cap)} cap · {pct}%
             </span>
           </div>
-          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-[var(--surface-2)]">
             <div
               className="h-full rounded-full transition-[width]"
               style={{ width: `${Math.max(2, Math.min(100, pct))}%`, backgroundColor: barColor }}
@@ -685,51 +707,40 @@ function SystemTab() {
 
       <Panel>
         <PanelHeader title="System" hint="Live configuration" />
-        <dl className="divide-y divide-[#e4dfd2]">
+        <dl className="divide-y divide-[var(--line)]">
           <StatusRow label="AI provider" value={status.provider || "–"} />
-          <StatusRow label="Fallback provider" value={status.fallbackProvider || "–"} />
+          <StatusRow label="AI endpoint" value={status.aiHost || "–"} />
           <StatusRow
-            label="Model (heavy / light)"
+            label="Model (primary / light)"
             value={`${status.modelHeavy || "–"} / ${status.modelLight || "–"}`}
           />
+          <StatusRow label="Fallback model" value={status.fallbackModel || "–"} />
           <StatusRow
-            label="Fallback model (heavy / light)"
-            value={`${status.fallbackModelHeavy || "–"} / ${status.fallbackModelLight || "–"}`}
+            label="Provider routing"
+            value={
+              status.openRouterPolicy
+                ? `only ${status.openRouterPolicy.only.join(", ")}; data collection ${status.openRouterPolicy.data_collection}`
+                : "–"
+            }
           />
+          <StatusRow label="Moderation check" value={status.moderationEnabled ? "on" : "off"} />
+          <StatusRow label="Daily AI audit" value={status.dailyAuditEnabled ? "on" : "off (FOF_DAILY_AUDIT unset)"} />
           <StatusRow label="AI key" ok={status.hasAiKey} value={status.hasAiKey ? "configured" : "missing"} />
+          <StatusRow
+            label="OpenRouter credit left"
+            ok={typeof status.creditRemainingUsd === "number" ? !status.creditLow : undefined}
+            value={
+              typeof status.creditRemainingUsd === "number"
+                ? `${fmtUsd(status.creditRemainingUsd)}${status.creditLow ? ` (low: under ${fmtUsd(status.creditLowUsd ?? 5)}, top up)` : ""}`
+                : "unavailable"
+            }
+          />
           <StatusRow label="Tester gate" ok={status.hasGate} value={status.hasGate ? "enforced" : "open"} />
           <StatusRow label="Admin gate" ok={status.hasAdmin} value={status.hasAdmin ? "enabled" : "disabled"} />
           <StatusRow
             label="Distributed store"
-            ok={status.store === "supabase" || status.store === "upstash"}
-            value={status.store || "–"}
-          />
-        </dl>
-      </Panel>
-
-      <Panel>
-        <PanelHeader title="DeepSeek fallback balance" hint="Provider-side prepaid ceiling" />
-        <dl className="divide-y divide-[#e4dfd2]">
-          <StatusRow
-            label="Balance endpoint"
-            ok={status.deepSeekBalance?.ok}
-            value={status.deepSeekBalance?.ok ? "reachable" : status.deepSeekBalance?.error || "unavailable"}
-          />
-          <StatusRow
-            label="Available balance"
-            ok={status.deepSeekBalance?.isAvailable === true && !status.deepSeekBalance?.lowBalance}
-            value={fmtUsd(status.deepSeekBalance?.totalBalanceUsd ?? undefined)}
-          />
-          <StatusRow label="Configured cap" value={fmtUsd(status.deepSeekSpendCapUsd)} />
-          <StatusRow label="Low-balance alert" value={`≤ ${fmtUsd(status.deepSeekLowBalanceUsd)}`} />
-          <StatusRow
-            label="Auto top-up risk check"
-            ok={!status.deepSeekBalance?.overConfiguredCap}
-            value={
-              status.deepSeekBalance?.overConfiguredCap
-                ? "balance exceeds configured cap (check dashboard auto top-up)"
-                : "balance at/below configured cap"
-            }
+            ok={status.storeLive !== false && (status.store === "neon" || status.store === "upstash")}
+            value={status.storeLive === false ? `${status.store} (NOT reachable: cap is per-instance)` : status.store || "–"}
           />
         </dl>
       </Panel>
@@ -737,26 +748,16 @@ function SystemTab() {
       {/* Analytics / data health — live feed verification */}
       <Panel>
         <PanelHeader title="Analytics data health" hint="Are the tracking sinks receiving data?" />
-        <dl className="divide-y divide-[#e4dfd2]">
+        <dl className="divide-y divide-[var(--line)]">
           <StatusRow
             label="GA4 measurement ID"
             ok={!!GA_MEASUREMENT_ID}
-            value={GA_MEASUREMENT_ID || "not configured"}
-          />
-          <StatusRow
-            label="PostHog project key"
-            ok={posthogEnabled}
-            value={posthogEnabled ? "configured (client)" : "not configured"}
-          />
-          <StatusRow
-            label="Vercel Web Analytics"
-            ok={true}
-            value="auto (Vercel Hobby)"
+            value={GA_MEASUREMENT_ID ? `${GA_MEASUREMENT_ID} (measurement on, ads off)` : "not configured"}
           />
           <StatusRow
             label="First-party event store"
-            ok={status.store === "supabase"}
-            value={status.store === "supabase" ? "Supabase (events + conversations)" : status.store || "none"}
+            ok={status.store === "neon"}
+            value={status.store === "neon" ? "Neon Postgres (events + conversations)" : status.store || "none"}
           />
           <StatusRow
             label="Admin data secret"
@@ -775,7 +776,7 @@ function SystemTab() {
       <button
         onClick={() => void load()}
         disabled={loading}
-        className="rounded-lg border border-[#e4dfd2] bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+        className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-2)] disabled:opacity-40"
       >
         {loading ? "…" : "Refresh status"}
       </button>
@@ -786,8 +787,8 @@ function SystemTab() {
 function StatusRow({ label, value, ok }: { label: string; value: string; ok?: boolean }) {
   return (
     <div className="flex items-center justify-between px-4 py-2.5">
-      <dt className="text-[12.5px] text-slate-500">{label}</dt>
-      <dd className="flex items-center gap-2 text-[12.5px] font-semibold text-[#1c1c1c]">
+      <dt className="text-[12.5px] text-[var(--mute)]">{label}</dt>
+      <dd className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--ink)]">
         {typeof ok === "boolean" && (
           <span className={`inline-block h-2 w-2 rounded-full ${ok ? "bg-emerald-500" : "bg-red-500"}`} />
         )}
@@ -831,9 +832,9 @@ function OverviewTab({ stats, loading }: { stats: Stats | null; loading: boolean
           value={`${successRate}%`}
           sub={
             <span className="flex flex-wrap gap-x-2">
-              <span className="text-emerald-600">{success} ok</span>
+              <span className="text-[var(--ok-text)]">{success} ok</span>
               <span className="text-violet-600">{oc.refused ?? 0} refused</span>
-              <span className="text-red-600">{oc.error ?? 0} error</span>
+              <span className="text-[var(--red-text)]">{oc.error ?? 0} error</span>
             </span>
           }
         />
@@ -845,23 +846,28 @@ function OverviewTab({ stats, loading }: { stats: Stats | null; loading: boolean
         />
         <StatBox label="Feedback" value={stats.feedback_total ?? 0} sub="messages sent" />
       </div>
+      {(stats.internal_excluded ?? 0) > 0 && (
+        <p className="-mt-2 text-[11.5px] text-[var(--mute)]">
+          Leaves out {stats.internal_excluded} internal {stats.internal_excluded === 1 ? "run" : "runs"} (?internal=1 browsers and release checks).
+        </p>
+      )}
 
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#e4dfd2] bg-white px-3.5 py-2.5">
-        <span className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5">
+        <span className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--mute)]">
           Top regions
         </span>
         {countries.length > 0 ? (
           countries.slice(0, 8).map((c) => (
             <span
               key={c.country}
-              className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11.5px] text-slate-700"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[11.5px] text-[var(--ink-2)]"
             >
               <span className="font-semibold">{c.country}</span>
-              <span className="text-slate-400">{c.count}</span>
+              <span className="text-[var(--mute)]">{c.count}</span>
             </span>
           ))
         ) : (
-          <span className="text-[11.5px] text-slate-400">
+          <span className="text-[11.5px] text-[var(--mute)]">
             Collecting. New runs after this update are tagged with a coarse country/region.
           </span>
         )}
@@ -887,17 +893,17 @@ function FailureReasons({ reasons }: { reasons?: Stats["failure_reasons"] }) {
         hint="Errors and refusals, most frequent first"
       />
       {list.length === 0 ? (
-        <p className="px-4 py-8 text-center text-[12.5px] text-slate-500">
+        <p className="px-4 py-8 text-center text-[12.5px] text-[var(--mute)]">
           No failures recorded. Errors and refusals will rank here as they happen.
         </p>
       ) : (
-        <ul className="divide-y divide-[#e4dfd2]">
+        <ul className="divide-y divide-[var(--line)]">
           {list.slice(0, 12).map((r, i) => (
             <li
               key={`${r.outcome}-${r.reason}-${i}`}
               className="flex items-start gap-3 px-4 py-3"
             >
-              <span className="mt-0.5 inline-flex h-6 min-w-[28px] items-center justify-center rounded-md bg-slate-100 px-1.5 text-[12px] font-bold tabular-nums text-[#1c1c1c]">
+              <span className="mt-0.5 inline-flex h-6 min-w-[28px] items-center justify-center rounded-md bg-[var(--surface-2)] px-1.5 text-[12px] font-bold tabular-nums text-[var(--ink)]">
                 {r.count ?? 0}
               </span>
               <span
@@ -907,7 +913,7 @@ function FailureReasons({ reasons }: { reasons?: Stats["failure_reasons"] }) {
               >
                 {r.outcome || "–"}
               </span>
-              <span className="min-w-0 flex-1 text-[12.5px] leading-snug text-slate-700">
+              <span className="min-w-0 flex-1 text-[12.5px] leading-snug text-[var(--ink-2)]">
                 {r.reason || "Unspecified reason"}
               </span>
             </li>
@@ -926,7 +932,7 @@ function RunsOverTime({ byDay }: { byDay?: Stats["by_day"] }) {
     <Panel>
       <PanelHeader title="Runs over time" hint="Stacked by outcome" />
       {days.length === 0 ? (
-        <p className="px-4 py-8 text-center text-[12.5px] text-slate-500">No runs logged yet.</p>
+        <p className="px-4 py-8 text-center text-[12.5px] text-[var(--mute)]">No runs logged yet.</p>
       ) : (
         <div className="px-4 pb-3 pt-4">
           <div className="flex h-[120px] items-end gap-[3px]">
@@ -955,7 +961,7 @@ function RunsOverTime({ byDay }: { byDay?: Stats["by_day"] }) {
               );
             })}
           </div>
-          <div className="mt-2 flex items-center justify-between text-[10px] font-medium text-slate-400">
+          <div className="mt-2 flex items-center justify-between text-[10px] font-medium text-[var(--mute)]">
             <span>{shortDay(days[0]?.day)}</span>
             {days.length > 2 && <span>{shortDay(days[Math.floor(days.length / 2)]?.day)}</span>}
             <span>{shortDay(days[days.length - 1]?.day)}</span>
@@ -981,7 +987,7 @@ function Legend() {
     ["Refused", OUTCOME_FILL.refused],
   ];
   return (
-    <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[10.5px] text-slate-500">
+    <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[10.5px] text-[var(--mute)]">
       {items.map(([label, color]) => (
         <span key={label} className="inline-flex items-center gap-1.5">
           <span className="h-2 w-2 rounded-[2px]" style={{ backgroundColor: color }} />
@@ -1006,7 +1012,7 @@ function BusiestHours({ byHour }: { byHour?: Stats["by_hour"] }) {
     <Panel>
       <PanelHeader title="Busiest hours" hint="Runs by hour of day (local)" />
       {!any ? (
-        <p className="px-4 py-8 text-center text-[12.5px] text-slate-500">No runs logged yet.</p>
+        <p className="px-4 py-8 text-center text-[12.5px] text-[var(--mute)]">No runs logged yet.</p>
       ) : (
         <div className="px-4 pb-3 pt-4">
           <div className="flex h-[120px] items-end gap-[2px]">
@@ -1018,13 +1024,13 @@ function BusiestHours({ byHour }: { byHour?: Stats["by_hour"] }) {
                 title={`${String(h.hour).padStart(2, "0")}:00 · ${h.runs} runs`}
               >
                 <div
-                  className="w-full rounded-[2px] bg-[#1c1c1c]"
+                  className="w-full rounded-[2px] bg-[var(--ink)]"
                   style={{ height: `${(h.runs / max) * 100}%`, minHeight: h.runs > 0 ? 2 : 0 }}
                 />
               </div>
             ))}
           </div>
-          <div className="mt-2 flex items-center justify-between text-[10px] font-medium text-slate-400">
+          <div className="mt-2 flex items-center justify-between text-[10px] font-medium text-[var(--mute)]">
             <span>00</span>
             <span>06</span>
             <span>12</span>
@@ -1131,16 +1137,16 @@ function ConversationsTab({
   return (
     <div>
       {sessionFilter && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#1c1c1c]/15 bg-[#1c1c1c]/[0.03] px-3.5 py-2 text-[12px]">
-          <span className="font-semibold text-[#1c1c1c]">Runs for session</span>
-          <span className="font-mono text-[11.5px] text-slate-600">{sessionFilter}</span>
-          <span className="text-slate-400">·</span>
-          <span className="text-slate-500">
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--ink)]/15 bg-[var(--ink)]/[0.03] px-3.5 py-2 text-[12px]">
+          <span className="font-semibold text-[var(--ink)]">Runs for session</span>
+          <span className="font-mono text-[11.5px] text-[var(--mute)]">{sessionFilter}</span>
+          <span className="text-[var(--mute)]">·</span>
+          <span className="text-[var(--mute)]">
             {rows.length} run{rows.length === 1 ? "" : "s"}
           </span>
           <button
             onClick={() => onClearSessionFilter?.()}
-            className="ml-auto rounded-lg border border-[#e4dfd2] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-slate-600 hover:bg-slate-50"
+            className="ml-auto rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-2)]"
           >
             Clear filter
           </button>
@@ -1159,8 +1165,8 @@ function ConversationsTab({
                 aria-pressed={active}
                 className={`rounded-full border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
                   active
-                    ? "border-[#1c1c1c] bg-[#1c1c1c] text-white"
-                    : "border-[#e4dfd2] text-slate-600 hover:border-[#e4dfd2] hover:text-[#1c1c1c]"
+                    ? "border-[var(--go-bg)] bg-[var(--go-bg)] text-[var(--go-text)]"
+                    : "border-[var(--line)] text-[var(--mute)] hover:border-[var(--line)] hover:text-[var(--ink)]"
                 }`}
               >
                 {f.label}
@@ -1172,23 +1178,23 @@ function ConversationsTab({
           <button
             onClick={() => downloadCsv(displayRows)}
             disabled={displayRows.length === 0}
-            className="rounded-lg border border-[#e4dfd2] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#1c1c1c] hover:bg-slate-50 disabled:opacity-30"
+            className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-2)] disabled:opacity-30"
           >
             Download CSV
           </button>
           <button
             onClick={() => void load(offset, filter)}
             disabled={loading}
-            className="rounded-lg border border-[#e4dfd2] bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+            className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-2)] disabled:opacity-40"
           >
             {loading ? "…" : "Refresh"}
           </button>
         </div>
       </div>
 
-      <div className="mt-4 overflow-hidden rounded-2xl border border-[#e4dfd2] bg-white shadow-[0_8px_30px_rgba(28,28,28,0.06)]">
+      <div className="mt-4 overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-md)]">
         {/* Header row */}
-        <div className="hidden grid-cols-[120px_90px_1fr_90px_140px_80px] gap-3 border-b border-[#e4dfd2] bg-slate-50/60 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 md:grid">
+        <div className="hidden grid-cols-[120px_90px_1fr_90px_140px_80px] gap-3 border-b border-[var(--line)] bg-[var(--surface-2)]/60 px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--mute)] md:grid">
           <span>Time</span>
           <span>Session</span>
           <span>Capability</span>
@@ -1198,16 +1204,16 @@ function ConversationsTab({
         </div>
 
         {error && (
-          <div className="px-4 py-10 text-center text-[13px] font-medium text-red-700">{error}</div>
+          <div className="px-4 py-10 text-center text-[13px] font-medium text-[var(--red-text)]">{error}</div>
         )}
 
         {!error && loading && displayRows.length === 0 && (
-          <div className="px-4 py-12 text-center text-[13px] text-slate-500">Loading…</div>
+          <div className="px-4 py-12 text-center text-[13px] text-[var(--mute)]">Loading…</div>
         )}
 
         {!error && !loading && displayRows.length === 0 && (
           <div className="px-4 py-14 text-center">
-            <p className="text-[14px] font-semibold text-[#1c1c1c]">
+            <p className="text-[14px] font-semibold text-[var(--ink)]">
               {sessionFilter
                 ? "No runs found for this session"
                 : pending
@@ -1216,7 +1222,7 @@ function ConversationsTab({
                     ? "Nothing logged yet"
                     : "No matching conversations"}
             </p>
-            <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-slate-500">
+            <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-[var(--mute)]">
               {sessionFilter
                 ? "No conversation runs are logged for this session. The feedback may have been sent on a template or without a matching run. The diagram snapshot on the feedback card is the source of truth."
                 : pending
@@ -1234,29 +1240,29 @@ function ConversationsTab({
             const isOpen = expanded.has(r.id);
             const country = p.geo?.country;
             return (
-              <div key={r.id} className="border-b border-[#e4dfd2] last:border-b-0">
+              <div key={r.id} className="border-b border-[var(--line)] last:border-b-0">
                 <button
                   onClick={() => toggle(r.id)}
-                  className="grid w-full grid-cols-1 gap-1 px-4 py-3 text-left hover:bg-slate-50/70 md:grid-cols-[120px_90px_1fr_90px_140px_80px] md:items-center md:gap-3"
+                  className="grid w-full grid-cols-1 gap-1 px-4 py-3 text-left hover:bg-[var(--surface-2)]/70 md:grid-cols-[120px_90px_1fr_90px_140px_80px] md:items-center md:gap-3"
                 >
-                  <span className="text-[12px] font-medium text-slate-700">
+                  <span className="text-[12px] font-medium text-[var(--ink-2)]">
                     {fmtTime(p.ts, r.created_at)}
                   </span>
                   <span className="flex items-center gap-1.5 truncate" title={geoLabel(p.geo) || p.sessionId || undefined}>
-                    <span className="font-mono text-[11px] text-slate-500">
+                    <span className="font-mono text-[11px] text-[var(--mute)]">
                       {shortSession(p.sessionId)}
                     </span>
                     {country && (
-                      <span className="rounded bg-slate-100 px-1 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-slate-500">
+                      <span className="rounded bg-[var(--surface-2)] px-1 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-[var(--mute)]">
                         {country}
                       </span>
                     )}
                     <VisitorBadge visitor={p.visitor} />
                   </span>
-                  <span className="truncate text-[12.5px] text-slate-800">
+                  <span className="truncate text-[12.5px] text-[var(--ink-2)]">
                     <span className="font-medium">{p.capability || "–"}</span>
                     {p.prompt && (
-                      <span className="ml-2 text-slate-400">
+                      <span className="ml-2 text-[var(--mute)]">
                         {p.prompt.length > 80 ? `${p.prompt.slice(0, 80)}…` : p.prompt}
                       </span>
                     )}
@@ -1271,43 +1277,43 @@ function ConversationsTab({
                     </span>
                   </span>
                   <span
-                    className="truncate text-[11.5px] text-slate-500"
+                    className="truncate text-[11.5px] text-[var(--mute)]"
                     title={p.model ?? undefined}
                   >
                     {p.model || "–"}
                   </span>
-                  <span className="text-[12px] font-medium text-slate-700 md:text-right">
+                  <span className="text-[12px] font-medium text-[var(--ink-2)] md:text-right">
                     {fmtUsd(p.usd)}
                   </span>
                 </button>
 
                 {isOpen && (
-                  <div className="space-y-4 bg-slate-50/40 px-4 py-4 text-[13px]">
+                  <div className="space-y-4 bg-[var(--surface-2)]/40 px-4 py-4 text-[13px]">
                     <Field label="Prompt">
-                      <pre className="whitespace-pre-wrap break-words font-sans text-slate-800">
+                      <pre className="whitespace-pre-wrap break-words font-sans text-[var(--ink-2)]">
                         {p.prompt || "–"}
                       </pre>
                     </Field>
                     <Field label="AI reply">
-                      <pre className="whitespace-pre-wrap break-words font-sans text-slate-800">
+                      <pre className="whitespace-pre-wrap break-words font-sans text-[var(--ink-2)]">
                         {p.responseText || "–"}
                       </pre>
                     </Field>
                     {p.error && (
                       <Field label="Error / reason">
-                        <pre className="whitespace-pre-wrap break-words font-sans text-red-700">
+                        <pre className="whitespace-pre-wrap break-words font-sans text-[var(--red-text)]">
                           {p.error}
                         </pre>
                       </Field>
                     )}
-                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11.5px] text-slate-500">
+                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11.5px] text-[var(--mute)]">
                       <span>
                         Session:{" "}
-                        <span className="font-mono text-slate-700">{p.sessionId || "–"}</span>
+                        <span className="font-mono text-[var(--ink-2)]">{p.sessionId || "–"}</span>
                       </span>
                       {geoLabel(p.geo) && (
                         <span>
-                          Location: <span className="text-slate-700">{geoLabel(p.geo)}</span>
+                          Location: <span className="text-[var(--ink-2)]">{geoLabel(p.geo)}</span>
                         </span>
                       )}
                       {(p.visitor?.org || p.visitor?.isBot) && (
@@ -1324,7 +1330,7 @@ function ConversationsTab({
                       )}
                     </div>
                     <Field label="Flow">
-                      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[#e4dfd2] bg-white p-2.5 font-mono text-[11px] leading-relaxed text-slate-700">
+                      <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--line)] bg-[var(--surface)] p-2.5 font-mono text-[11px] leading-relaxed text-[var(--ink-2)]">
                         {p.flow == null ? "–" : JSON.stringify(p.flow, null, 2)}
                       </pre>
                     </Field>
@@ -1337,20 +1343,20 @@ function ConversationsTab({
 
       {/* Pagination — hidden in session-cross-link mode (flat 200 fetch). */}
       {!sessionFilter && rows.length > 0 && (
-        <div className="mt-4 flex items-center justify-between text-[12px] text-slate-500">
+        <div className="mt-4 flex items-center justify-between text-[12px] text-[var(--mute)]">
           <span>Showing {pageLabel}</span>
           <div className="flex items-center gap-2">
             <button
               onClick={() => void load(Math.max(0, offset - PAGE_SIZE), filter)}
               disabled={offset === 0 || loading}
-              className="rounded-lg border border-[#e4dfd2] bg-white px-3 py-1.5 font-semibold text-[#1c1c1c] hover:bg-slate-50 disabled:opacity-30"
+              className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 font-semibold text-[var(--ink)] hover:bg-[var(--surface-2)] disabled:opacity-30"
             >
               ← Prev
             </button>
             <button
               onClick={() => void load(offset + PAGE_SIZE, filter)}
               disabled={!hasMore || loading}
-              className="rounded-lg border border-[#e4dfd2] bg-white px-3 py-1.5 font-semibold text-[#1c1c1c] hover:bg-slate-50 disabled:opacity-30"
+              className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 font-semibold text-[var(--ink)] hover:bg-[var(--surface-2)] disabled:opacity-30"
             >
               Next →
             </button>
@@ -1364,15 +1370,20 @@ function ConversationsTab({
 /* ───────────────────────── Feedback ───────────────────────── */
 
 const SENTIMENT_STYLE: Record<string, string> = {
-  wrong: "bg-red-50 text-red-700 ring-red-200",
-  confusing: "bg-amber-50 text-amber-700 ring-amber-200",
-  love: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  wrong: "bg-[var(--red-soft)] text-[var(--red-text)] ring-[var(--line-2)]",
+  confusing: "bg-[var(--warn-bg)] text-[var(--warn-text)] ring-[var(--warn-line)]",
+  love: "bg-[var(--surface-2)] text-[var(--ok-text)] ring-[var(--line-2)]",
+  down: "bg-[var(--red-soft)] text-[var(--red-text)] ring-[var(--line-2)]",
+  up: "bg-[var(--surface-2)] text-[var(--ok-text)] ring-[var(--line-2)]",
 };
 const SENTIMENT_LABEL: Record<string, string> = {
   wrong: "Looks wrong",
   confusing: "Confusing",
   love: "Love it",
+  down: "👎 Something's off",
+  up: "👍 Looks right",
 };
+
 
 function FeedbackTab({ onViewSession }: { onViewSession?: (sessionId: string) => void }) {
   const [rows, setRows] = useState<FeedbackRow[]>([]);
@@ -1416,13 +1427,13 @@ function FeedbackTab({ onViewSession }: { onViewSession?: (sessionId: string) =>
   return (
     <div>
       <div className="flex items-center justify-between">
-        <p className="text-[12px] font-medium text-slate-500">
-          What people typed into the in-app feedback box, newest first.
+        <p className="text-[12px] font-medium text-[var(--mute)]">
+          Ratings from &ldquo;Is this right?&rdquo; and notes from the feedback box, newest first.
         </p>
         <button
           onClick={() => void load()}
           disabled={loading}
-          className="rounded-lg border border-[#e4dfd2] bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+          className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-2)] disabled:opacity-40"
         >
           {loading ? "…" : "Refresh"}
         </button>
@@ -1430,11 +1441,11 @@ function FeedbackTab({ onViewSession }: { onViewSession?: (sessionId: string) =>
 
       {error ? (
         <Panel className="mt-4">
-          <p className="px-4 py-10 text-center text-[13px] font-medium text-red-700">{error}</p>
+          <p className="px-4 py-10 text-center text-[13px] font-medium text-[var(--red-text)]">{error}</p>
         </Panel>
       ) : loading && rows.length === 0 ? (
         <Panel className="mt-4">
-          <p className="px-4 py-12 text-center text-[13px] text-slate-500">Loading…</p>
+          <p className="px-4 py-12 text-center text-[13px] text-[var(--mute)]">Loading…</p>
         </Panel>
       ) : rows.length === 0 ? (
         <Panel className="mt-4">
@@ -1445,57 +1456,86 @@ function FeedbackTab({ onViewSession }: { onViewSession?: (sessionId: string) =>
         </Panel>
       ) : (
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {rows.map((r) => {
+          {mergeFeedbackRows(rows).map((r) => {
             const p = r.payload ?? {};
-            const sentiment = p.sentiment ?? undefined;
+            const sentiment = p.rating ?? p.sentiment ?? undefined;
+            // The inline prompt's message is a stock "Rated ..." line when there
+            // is no note; show the note itself, or nothing.
+            const text = p.source === "inline" ? p.comment : p.message;
             return (
               <div
                 key={r.id}
-                className="rounded-2xl border border-[#e4dfd2] bg-white p-4 shadow-[0_4px_16px_rgba(28,28,28,0.04)]"
+                className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-md)]"
               >
                 <div className="mb-2 flex items-center gap-2">
                   {sentiment && (
                     <span
                       className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold ring-1 ring-inset ${
-                        SENTIMENT_STYLE[sentiment] ?? "bg-slate-100 text-slate-600 ring-slate-200"
+                        SENTIMENT_STYLE[sentiment] ?? "bg-[var(--surface-2)] text-[var(--mute)] ring-[var(--line)]"
                       }`}
                     >
                       {SENTIMENT_LABEL[sentiment] ?? sentiment}
                     </span>
                   )}
-                  <span className="ml-auto text-[11px] font-medium text-slate-400">
+                  {p.isInternal && (
+                    <span className="inline-flex items-center rounded-full bg-[var(--surface-2)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--mute)] ring-1 ring-inset ring-[var(--line)]">
+                      Internal
+                    </span>
+                  )}
+                  <span className="ml-auto text-[11px] font-medium text-[var(--mute)]">
                     {fmtTime(p.at, r.created_at)}
                   </span>
                 </div>
-                <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-slate-800">
-                  {p.message || "–"}
+                <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-[var(--ink-2)]">
+                  {text || <span className="text-[var(--mute)]">No comment</span>}
                 </p>
+                {p.email && (
+                  <p className="mt-2 text-[12px] text-[var(--mute)]">
+                    <span className="font-semibold">Reply to: </span>
+                    <a
+                      href={`mailto:${p.email}?subject=${encodeURIComponent("Your Flow of Funds feedback")}`}
+                      className="font-medium text-[var(--red-text)] underline-offset-2 hover:underline"
+                    >
+                      {p.email}
+                    </a>
+                  </p>
+                )}
                 {p.lastPrompt && (
-                  <p className="mt-2 rounded-lg bg-slate-50/70 px-2.5 py-1.5 text-[12px] leading-snug text-slate-600">
-                    <span className="font-semibold text-slate-400">Prompt: </span>
+                  <p className="mt-2 rounded-lg bg-[var(--surface-2)]/70 px-2.5 py-1.5 text-[12px] leading-snug text-[var(--mute)]">
+                    <span className="font-semibold text-[var(--mute)]">Prompt: </span>
                     <span className="italic">{p.lastPrompt}</span>
                   </p>
                 )}
-                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-[#e4dfd2] pt-2.5 text-[11px] text-slate-500">
+                <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--line)] pt-2.5 text-[11px] text-[var(--mute)]">
                   {p.flowTitle && (
                     <span>
-                      Flow: <span className="text-slate-700">{p.flowTitle}</span>
+                      Flow: <span className="text-[var(--ink-2)]">{p.flowTitle}</span>
+                    </span>
+                  )}
+                  {p.capability && (
+                    <span>
+                      Capability: <span className="text-[var(--ink-2)]">{p.capability}</span>
+                    </span>
+                  )}
+                  {p.source && (
+                    <span>
+                      From: <span className="text-[var(--ink-2)]">{p.source === "inline" ? "Is this right?" : p.source}</span>
                     </span>
                   )}
                   {p.detail && (
                     <span>
-                      Detail: <span className="text-slate-700">{p.detail}</span>
+                      Detail: <span className="text-[var(--ink-2)]">{p.detail}</span>
                     </span>
                   )}
                   {p.path && (
                     <span>
-                      Page: <span className="font-mono text-slate-700">{p.path}</span>
+                      Page: <span className="font-mono text-[var(--ink-2)]">{p.path}</span>
                     </span>
                   )}
                   {p.sessionId && (
                     <span>
                       Session:{" "}
-                      <span className="font-mono text-slate-700">{shortSession(p.sessionId)}</span>
+                      <span className="font-mono text-[var(--ink-2)]">{shortSession(p.sessionId)}</span>
                     </span>
                   )}
                 </div>
@@ -1507,7 +1547,7 @@ function FeedbackTab({ onViewSession }: { onViewSession?: (sessionId: string) =>
                     {p.flow != null && (
                       <button
                         onClick={() => toggleFlow(r.id)}
-                        className="rounded-lg border border-[#e4dfd2] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#1c1c1c] hover:bg-slate-50"
+                        className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--ink)] hover:bg-[var(--surface-2)]"
                       >
                         {openFlow.has(r.id) ? "Hide diagram" : "View diagram"}
                       </button>
@@ -1515,7 +1555,7 @@ function FeedbackTab({ onViewSession }: { onViewSession?: (sessionId: string) =>
                     {p.sessionId && onViewSession && (
                       <button
                         onClick={() => onViewSession(p.sessionId as string)}
-                        className="rounded-lg border border-[#e4dfd2] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-slate-600 hover:bg-slate-50"
+                        className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-2)]"
                       >
                         View this session&rsquo;s runs →
                       </button>
@@ -1524,7 +1564,7 @@ function FeedbackTab({ onViewSession }: { onViewSession?: (sessionId: string) =>
                 )}
 
                 {p.flow != null && openFlow.has(r.id) && (
-                  <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[#e4dfd2] bg-slate-50/60 p-2.5 font-mono text-[11px] leading-relaxed text-slate-700">
+                  <pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--line)] bg-[var(--surface-2)]/60 p-2.5 font-mono text-[11px] leading-relaxed text-[var(--ink-2)]">
                     {JSON.stringify(p.flow, null, 2)}
                   </pre>
                 )}
@@ -1590,7 +1630,7 @@ function ClicksTab({ controls }: { controls: AnalyticsControlsState }) {
   if (error) {
     return (
       <Panel>
-        <p className="px-4 py-10 text-center text-[13px] font-medium text-red-700">{error}</p>
+        <p className="px-4 py-10 text-center text-[13px] font-medium text-[var(--red-text)]">{error}</p>
       </Panel>
     );
   }
@@ -1598,7 +1638,7 @@ function ClicksTab({ controls }: { controls: AnalyticsControlsState }) {
   if (loading && !loaded) {
     return (
       <Panel>
-        <p className="px-4 py-12 text-center text-[13px] text-slate-500">Loading…</p>
+        <p className="px-4 py-12 text-center text-[13px] text-[var(--mute)]">Loading…</p>
       </Panel>
     );
   }
@@ -1625,18 +1665,18 @@ function ClicksTab({ controls }: { controls: AnalyticsControlsState }) {
         <Panel>
           <PanelHeader title="By event" hint="Most frequent first" />
           {byEvent.length === 0 ? (
-            <p className="px-4 py-8 text-center text-[12.5px] text-slate-500">No events yet.</p>
+            <p className="px-4 py-8 text-center text-[12.5px] text-[var(--mute)]">No events yet.</p>
           ) : (
             <ul className="space-y-2 px-4 py-3.5">
               {byEvent.map(([name, count]) => (
                 <li key={name}>
                   <div className="mb-1 flex items-baseline justify-between gap-2 text-[12px]">
-                    <span className="font-medium text-slate-700">{humanize(name)}</span>
-                    <span className="tabular-nums font-semibold text-[#1c1c1c]">{count}</span>
+                    <span className="font-medium text-[var(--ink-2)]">{humanize(name)}</span>
+                    <span className="tabular-nums font-semibold text-[var(--ink)]">{count}</span>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-2)]">
                     <div
-                      className="h-full rounded-full bg-[#1c1c1c]"
+                      className="h-full rounded-full bg-[var(--ink)]"
                       style={{ width: `${(count / maxCount) * 100}%` }}
                     />
                   </div>
@@ -1649,38 +1689,38 @@ function ClicksTab({ controls }: { controls: AnalyticsControlsState }) {
         <Panel>
           <PanelHeader title="Recent events" hint="Latest first" />
           {recent.length === 0 ? (
-            <p className="px-4 py-8 text-center text-[12.5px] text-slate-500">
+            <p className="px-4 py-8 text-center text-[12.5px] text-[var(--mute)]">
               No recent events.
             </p>
           ) : (
-            <ul className="max-h-[420px] divide-y divide-[#e4dfd2] overflow-auto">
+            <ul className="max-h-[420px] divide-y divide-[var(--line)] overflow-auto">
               {recent.slice(0, 50).map((e, i) => {
                 const props = e.props ?? {};
                 const propEntries = Object.entries(props).slice(0, 4);
                 return (
                   <li key={`${e.created_at}-${i}`} className="px-4 py-2.5">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[12.5px] font-medium text-slate-800">
+                      <span className="text-[12.5px] font-medium text-[var(--ink-2)]">
                         {humanize(e.event)}
                       </span>
-                      <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                      <span className="shrink-0 text-[11px] font-medium text-[var(--mute)]">
                         {fmtTime(e.created_at)}
                       </span>
                     </div>
                     {(propEntries.length > 0 || e.sessionId) && (
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-500">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--mute)]">
                         {e.sessionId && (
-                          <span className="font-mono text-slate-400">
+                          <span className="font-mono text-[var(--mute)]">
                             {shortSession(e.sessionId)}
                           </span>
                         )}
                         {propEntries.map(([k, v]) => (
                           <span
                             key={k}
-                            className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5"
+                            className="inline-flex items-center gap-1 rounded bg-[var(--surface-2)] px-1.5 py-0.5"
                           >
-                            <span className="text-slate-400">{k}</span>
-                            <span className="font-medium text-slate-700">{String(v)}</span>
+                            <span className="text-[var(--mute)]">{k}</span>
+                            <span className="font-medium text-[var(--ink-2)]">{String(v)}</span>
                           </span>
                         ))}
                       </div>
@@ -1701,7 +1741,7 @@ function ClicksTab({ controls }: { controls: AnalyticsControlsState }) {
 function Panel({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
     <div
-      className={`overflow-hidden rounded-2xl border border-[#e4dfd2] bg-white shadow-[0_8px_30px_rgba(28,28,28,0.06)] ${className}`}
+      className={`overflow-hidden rounded-2xl border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-md)] ${className}`}
     >
       {children}
     </div>
@@ -1710,9 +1750,9 @@ function Panel({ children, className = "" }: { children: React.ReactNode; classN
 
 function PanelHeader({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 border-b border-[#e4dfd2] bg-slate-50/60 px-4 py-2.5">
-      <h2 className="text-[12.5px] font-semibold text-[#1c1c1c]">{title}</h2>
-      {hint && <span className="text-[10.5px] font-medium text-slate-400">{hint}</span>}
+    <div className="flex items-baseline justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface-2)]/60 px-4 py-2.5">
+      <h2 className="text-[12.5px] font-semibold text-[var(--ink)]">{title}</h2>
+      {hint && <span className="text-[10.5px] font-medium text-[var(--mute)]">{hint}</span>}
     </div>
   );
 }
@@ -1720,8 +1760,8 @@ function PanelHeader({ title, hint }: { title: string; hint?: string }) {
 function EmptyState({ title, body }: { title: string; body: string }) {
   return (
     <div className="px-4 py-14 text-center">
-      <p className="text-[14px] font-semibold text-[#1c1c1c]">{title}</p>
-      <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-slate-500">{body}</p>
+      <p className="text-[14px] font-semibold text-[var(--ink)]">{title}</p>
+      <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-[var(--mute)]">{body}</p>
     </div>
   );
 }
@@ -1729,7 +1769,7 @@ function EmptyState({ title, body }: { title: string; body: string }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+      <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--mute)]">
         {label}
       </div>
       {children}
@@ -1747,14 +1787,14 @@ function StatBox({
   sub?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-xl border border-[#e4dfd2] bg-white px-3.5 py-3 shadow-[0_4px_16px_rgba(28,28,28,0.04)]">
-      <div className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+    <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-3 shadow-[var(--shadow-md)]">
+      <div className="text-[10.5px] font-semibold uppercase tracking-wide text-[var(--mute)]">
         {label}
       </div>
-      <div className="mt-1 text-[22px] font-bold leading-none tracking-tight text-[#1c1c1c]">
+      <div className="mt-1 text-[22px] font-bold leading-none tracking-tight text-[var(--ink)]">
         {value}
       </div>
-      {sub != null && <div className="mt-1.5 text-[11.5px] leading-tight text-slate-500">{sub}</div>}
+      {sub != null && <div className="mt-1.5 text-[11.5px] leading-tight text-[var(--mute)]">{sub}</div>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { Redis } from "@upstash/redis";
-import { fofRpc, supabaseEnabled } from "@/lib/supabase";
+import { createLivenessProbe, dbEnabled, dbLive, fofRpc } from "@/lib/db";
+import { hasLiveAiKey } from "@/lib/agent/models";
 
 /**
  * App-level daily spend ceiling — a hard kill-switch independent of per-IP rate
@@ -10,11 +11,9 @@ import { fofRpc, supabaseEnabled } from "@/lib/supabase";
  *
  * Distributed store so the tally is accurate ACROSS serverless instances (the
  * whole point of a global cap), in priority order:
- *   1. Supabase RPCs (fof_spend_add / fof_spend_peek) when SUPABASE_URL + an
- *      anon/publishable key are set — the preferred global tally, atomic in
- *      Postgres. Uses the PUBLISHABLE/anon key only (no service_role secret):
- *      the RPCs are SECURITY DEFINER over an RLS-locked `fof` schema, so the
- *      anon key can call exactly these functions and touch nothing else.
+ *   1. Postgres functions (fof_spend_add / fof_spend_peek) via src/lib/db.ts:
+ *      Neon when DATABASE_URL is set. The preferred global tally, atomic in
+ *      Postgres.
  *   2. Upstash/Vercel-KV REST when those vars are set.
  *   3. Otherwise a per-instance in-memory tally (a real backstop for a
  *      low-traffic beta).
@@ -23,11 +22,11 @@ import { fofRpc, supabaseEnabled } from "@/lib/supabase";
  * next tier rather than dropping the cap.
  */
 
-// Default for a public-but-gated beta — a runaway link is throttled to ~$25/day
+// Owner decision 2026-10-02: up to $20/day of AI spend is acceptable, so a runaway link is throttled to $20/day
 // of AI spend before the heavy capabilities pause. Override with FOF_DAILY_USD_CAP
-// (prod sets it to 25); the provider console workspace limit is the true ceiling.
+// (prod may set it); the OpenRouter key limit is the true ceiling.
 // Kept in sync with .env.example so an unset env can't silently drop the cap.
-const DEFAULT_CAP_USD = 25;
+const DEFAULT_CAP_USD = 20;
 
 export function dailyCapUsd(): number {
   const v = Number(process.env.FOF_DAILY_USD_CAP);
@@ -36,7 +35,7 @@ export function dailyCapUsd(): number {
 
 // The route refuses a new run once the day's remaining budget drops below this —
 // reserving a small slice so near-simultaneous pre-run checks can't collectively
-// overshoot the cap. A negligible fraction of a ~$25/day cap. Single source of
+// overshoot the cap. A negligible fraction of a $20/day cap. Single source of
 // truth, shared by the agent route (the gate) and /admin/status (observability).
 export const CAP_HEADROOM_USD = 0.1;
 
@@ -69,14 +68,14 @@ function memToday() {
 }
 
 export async function getDailySpend(): Promise<number> {
-  // Tier 1: Supabase distributed tally.
-  if (supabaseEnabled()) {
+  // Tier 1: Postgres distributed tally (Neon).
+  if (dbEnabled()) {
     const v = await fofRpc<number | string>("fof_spend_peek", { p_day: dayStamp() });
     if (v !== null) {
       const n = typeof v === "number" ? v : Number(v);
       return Number.isFinite(n) ? n : 0;
     }
-    // null => Supabase unavailable; fall through to the next tier.
+    // null => database unavailable; fall through to the next tier.
   }
   // Tier 2: Upstash/Vercel-KV.
   if (redis) {
@@ -94,19 +93,19 @@ export async function getDailySpend(): Promise<number> {
 
 export async function addSpend(usd: number): Promise<void> {
   if (!usd || usd <= 0) return;
-  // Tier 1: Supabase distributed tally (atomic upsert).
-  if (supabaseEnabled()) {
+  // Tier 1: Postgres distributed tally (atomic upsert).
+  if (dbEnabled()) {
     const total = await fofRpc<number | string>("fof_spend_add", {
       p_day: dayStamp(),
       p_usd: usd,
     });
     if (total !== null) return;
-    // null => Supabase unavailable; fall through to the next tier. The charge
-    // lands in a tier that getDailySpend() (Supabase-first) will NOT see, so the
+    // null => database unavailable; fall through to the next tier. The charge
+    // lands in a tier that getDailySpend() (database-first) will NOT see, so the
     // authoritative daily tally silently under-counts — log loudly so the drift
     // is at least observable in the function logs.
     console.error(
-      `[budget] SPEND DRIFT: Supabase spend write failed; $${usd.toFixed(4)} falls back to ${redis ? "Upstash/KV" : "per-instance memory"} and is invisible to the Supabase-first daily tally.`,
+      `[budget] SPEND DRIFT: database spend write failed; $${usd.toFixed(4)} falls back to ${redis ? "Upstash/KV" : "per-instance memory"} and is invisible to the database-first daily tally.`,
     );
   }
   // Tier 2: Upstash/Vercel-KV.
@@ -135,10 +134,33 @@ export async function capHeadroomUsd(): Promise<number> {
   return Math.max(0, dailyCapUsd() - (await getDailySpend()));
 }
 
-/** True when a cross-instance tally backs the cap (Supabase or Upstash/KV). When
+/** True when a cross-instance tally backs the cap (Postgres or Upstash/KV). When
  *  false, the cap + per-IP limits are per-lambda only and NOT globally enforced. */
 export function sharedStoreConfigured(): boolean {
-  return supabaseEnabled() || redis !== null;
+  return dbEnabled() || redis !== null;
+}
+
+const redisProbe = createLivenessProbe(
+  async (timeoutMs) => {
+    if (!redis) return false;
+    const ping = redis.ping().then((r) => r === "PONG");
+    ping.catch(() => {});
+    return Promise.race([ping, new Promise<boolean>((res) => setTimeout(() => res(false), timeoutMs))]);
+  },
+  { ttlMs: 45_000, timeoutMs: 2_500, coldTimeoutMs: 5_000 },
+);
+
+/**
+ * True only when a shared store ANSWERED recently (cached ~45s per instance):
+ * Postgres (Neon) first, then Upstash/KV. Unlike
+ * sharedStoreConfigured() (env presence), this catches a configured-but-down
+ * store, which would otherwise silently degrade the cap and limits to
+ * per-instance memory. Used by the agent gate, /api/health and /admin status.
+ */
+export async function sharedStoreLive(): Promise<boolean> {
+  if (dbEnabled() && (await dbLive())) return true;
+  if (redis && (await redisProbe.check())) return true;
+  return false;
 }
 
 /** Refuse paid runs when no shared store is configured, so a prod deploy can't
@@ -148,13 +170,7 @@ export function sharedStoreConfigured(): boolean {
 export function requireSharedStore(): boolean {
   if (process.env.FOF_REQUIRE_SHARED_CAP === "1") return true;
   if (process.env.FOF_REQUIRE_SHARED_CAP === "0") return false;
-  const hasLiveKey = !!(
-    process.env.OPENAI_API_KEY ||
-    process.env.ANTHROPIC_API_KEY ||
-    process.env.ANTHROPIC_AUTH_TOKEN ||
-    process.env.DEEPSEEK_API_KEY
-  );
-  return !!process.env.VERCEL && hasLiveKey && process.env.AI_PROVIDER !== "fixture";
+  return !!process.env.VERCEL && hasLiveAiKey() && process.env.AI_PROVIDER !== "fixture";
 }
 
 let warnedNoStore = false;
@@ -164,6 +180,6 @@ export function warnIfNoSharedStore(): void {
   if (warnedNoStore || sharedStoreConfigured()) return;
   warnedNoStore = true;
   console.warn(
-    "[budget] No shared store (Supabase or Upstash/KV) configured: the daily $ cap and per-IP rate limits are PER-INSTANCE only and are NOT globally enforced on serverless. Set SUPABASE_URL + anon key, or UPSTASH_REDIS_REST_URL + token, in production.",
+    "[budget] No shared store (Postgres or Upstash/KV) configured: the daily $ cap and per-IP rate limits are PER-INSTANCE only and are NOT globally enforced on serverless. Set DATABASE_URL (Neon via the Vercel Marketplace), or UPSTASH_REDIS_REST_URL + token, in production.",
   );
 }

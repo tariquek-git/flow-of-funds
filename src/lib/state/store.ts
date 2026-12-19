@@ -1,12 +1,10 @@
+import { normalizeFlowStructure } from "@/lib/schema/normalize";
+import { chipClick, type ChipKey } from "./layerChips";
 import { create } from "zustand";
 import { nanoid } from "nanoid";
 import { applyOp, emptyFlow, type FlowOp } from "@/lib/schema/ops";
-import { normalizeFlowStructure } from "@/lib/schema/normalize";
 import { validateFlow } from "@/lib/schema/validate";
-import { FLOW_CATALOG } from "@/lib/flows/catalog";
-import { matchSeed, REBUILD_FOLLOWUP_ID, VERIFIED_FOLLOWUP_ID } from "@/lib/flows/seedMatch";
 import { isMobileNow } from "@/lib/state/useIsMobile";
-import { GUIDE_EXPLAINER, HITCHHIKER_TRIGGER, buildHitchhikerFlow } from "@/lib/flows/easter-egg";
 import {
   upsertSlot,
   writeMyFlows,
@@ -15,10 +13,16 @@ import {
 } from "@/lib/flows/myflows";
 import type { FlowOfFunds, FollowUp } from "@/lib/schema/flow";
 import type { Capability, StreamEvent } from "@/lib/agent/types";
+import { isLayerRequest, isNewTopic, mentionsOwnStack, paymentFamilies } from "@/lib/agent/signals";
 import { track } from "@/lib/analytics";
+import { trackDiagramRendered, trackFirstEdit } from "@/lib/analytics-funnel";
 import { isOptedOut } from "@/lib/analytics-optout";
+import { internalRequestHeaders } from "@/lib/analytics-context";
+import { currentShareRef } from "@/lib/share-ref";
 import { getTurnstileToken } from "@/lib/turnstile-client";
 import { appendAssistantDelta } from "@/lib/state/textStream";
+import { RUN_IN_PROGRESS_CODE } from "@/lib/agent/concurrency";
+import { advanceAside, reduceThinking, startThinking, type ThinkingEvent, type ThinkingRun } from "@/lib/thinking/narration";
 
 export type ChatMessage = {
   id: string;
@@ -29,31 +33,10 @@ export type ChatMessage = {
 };
 
 type Selected = { kind: "node" | "edge"; id: string } | null;
+export type StudioSelected = Selected;
 
 /** How much information the diagram shows. The dial. */
 export type DetailLevel = "overview" | "standard" | "full";
-
-/** Public reading contract. Layout density remains an internal DetailLevel so
-    Story can use the live canvas while drawing, then settle into its concise
-    overview without exposing a third reader-facing mode. */
-export type ReaderMode = "story" | "system";
-
-/** Map the public reader mode to the internal layout density. Story draws at
-    standard density so streamed ops remain legible, then settles to overview;
-    System always exposes the complete flow. */
-export function detailForReaderMode(
-  readerMode: ReaderMode,
-  drawing = false,
-): DetailLevel {
-  if (readerMode === "system") return "full";
-  return drawing ? "standard" : "overview";
-}
-
-/** Normalize the legacy three-step detail contract during migration. Unknown
-    or missing values intentionally fall back to the default Story view. */
-export function readerModeFromDetail(detail: unknown): ReaderMode {
-  return detail === "standard" || detail === "full" ? "system" : "story";
-}
 
 /** Which spatial layout the canvas renders. "map" = the dagre left-to-right
     graph (the default, compact view); "lanes" = the party-swimlane view (each
@@ -67,42 +50,76 @@ export type ViewMode = "map" | "lanes" | "timeline";
     against the same set the UI uses before it touches the canvas layout. */
 const VIEW_MODES = new Set<ViewMode>(["map", "lanes", "timeline"]);
 
-export type PopoverId = "detail" | "export" | "info" | "library" | null;
+/** Runtime allow-lists for the OTHER AI-driven `view` event fields. SSE frames
+    are JSON.parse-cast (not schema-validated), so a misbehaving provider can put
+    ANY string in detail/lens/focus; each must pass the same set the UI offers
+    before it touches the canvas — a bad value leaves the current view alone.
+    "custody" is the "where it sits" lens (see FlowLens below and
+    lib/diagram/layout.ts buildEdges for what it focuses). */
+const DETAIL_LEVELS = new Set<DetailLevel>(["overview", "standard", "full"]);
+const FLOW_LENSES = new Set<string>(["all", "money", "message", "exception", "custody", "settlement", "ledger"]);
+/** Legend bucket keys — keep in lockstep with legendCategory()/EDGE_LEGEND in
+    lib/diagram/layout.ts. An unknown focus key would isolate a category no leg
+    matches, and visibleEdges would then render an EMPTY leg set (a hidden
+    diagram) — exactly what this guard exists to prevent. */
+const FOCUS_KEYS = new Set<string>(["auth", "settlement", "fee", "refund", "message"]);
+
+export type PopoverId = "detail" | "export" | "developer" | "info" | "library" | null;
 
 /** Story lens for focus+context (matches layout.ts FlowLens structurally). "all"
-    shows the whole flow; the others trace one complete story, dimming the rest. */
-export type FlowLens = "all" | "money" | "message" | "exception";
+    shows the whole flow; money/message/exception trace one complete story,
+    dimming the rest. "custody" is the "where it sits" lens: money legs touching
+    a treasury node stay bright (where value actually rests between hops) and
+    everything else dims to context. A lens change never re-runs layout. */
+export type FlowLens = "all" | "money" | "message" | "exception" | "custody" | "settlement" | "ledger";
+
+/** A diagram opens on All (PRODUCT principle 2: progressive disclosure), so
+    its key mechanism and every holder's "Holds" line show at once; the Money,
+    Messages and Settlement lenses narrow it. Loading from My flows, opening a
+    shared link in the studio, undo and Start over all use this; only a view
+    the model or the reader chose (set_view, a saved session) differs.
+    2026-10-07 e2e QA: these opened on Money + Settlement and hid messages. */
+export const DEFAULT_LAYERS: readonly FlowLens[] = ["all"];
+
+/** Store fields for a layer set. `lens` stays the single-lens summary the
+    agent, export and analytics read ("all" when several layers are showing);
+    `layers` is the full set the canvas dims by. */
+export function layerState(set: FlowLens | readonly FlowLens[]): { lens: FlowLens; layers: FlowLens[] } {
+  const list = typeof set === "string" ? [set] : [...set];
+  const layers: FlowLens[] = !list.length || list.includes("all") ? ["all"] : [...new Set(list)];
+  return { lens: layers.length === 1 ? layers[0] : "all", layers };
+}
 
 type StudioState = {
   messages: ChatMessage[];
   flow: FlowOfFunds | null;
   followups: FollowUp[];
-  /** The prompt of the most recent generate that mapped to an audited seed, so
-      the "rebuild it fresh" chip (offered inside the verified view) can re-run it
-      as a real AI generation. */
-  lastSeedPrompt: string | null;
-  /** The audited seed the most recent LIVE generate maps to (or null). Set at
-      submit; when the live draw lands, the studio offers a one-tap "show the
-      audited version" chip that loads this seed to compare against. This is how
-      the verified library stays reachable now that typed prompts always draw
-      live. */
-  verifiedSeedId: string | null;
+  /** The diagram this tab's assistant last drew or edited (a generate or edit
+      turn that changed the canvas), with the capability that did it. The
+      "Is this right?" prompt (FlowRating) asks about exactly this diagram, so a
+      loaded example, a shared link or a restored session never triggers it.
+      Not persisted: a reload is not "a diagram just finished". */
+  lastDrawn: { flowId: string; capability: Capability } | null;
   selected: Selected;
   busy: boolean;
   /** Live phase of the in-flight agent turn ("Thinking…", "Drawing the flow…").
       Driven by `status` SSE events; null when idle. Read by the canvas overlay
       so a long thinking phase never reads as a frozen screen. */
   statusMessage: string | null;
-  provider: "claude" | "fixture" | "openai" | "deepseek" | null;
+  /** Live narration state for the in-flight agent turn (lib/thinking): the
+      parties and legs that have actually streamed in, the latest beat, and the
+      aside on screen. Null when idle and during a local seed replay. */
+  thinking: ThinkingRun | null;
+  /** Move the waiting aside to the slot `key` (idempotent per key). Called by
+      the waiting surfaces on their clock tick. */
+  advanceAside: (key: string, reducedMotion: boolean) => void;
+  provider: "fixture" | "openai" | null;
   /** Set when live generation is unavailable — OpenAI quota exhausted, the daily
       AI budget cap was hit, or a provider outage. Drives a calm "live paused"
       banner that points users at templates + editing (which need no AI call).
       Cleared on the next successful turn. */
   paused: boolean;
   history: FlowOfFunds[];
-  /** Public two-mode reading contract. `detail` below is its internal layout
-      representation and remains available temporarily for legacy consumers. */
-  readerMode: ReaderMode;
   detail: DetailLevel;
   /** Spatial layout of the canvas — the map (dagre) or the party-swimlane view.
       Persisted/restored like `detail`; reset to "map" whenever a new flow loads
@@ -119,13 +136,21 @@ type StudioState = {
   mobileView: "diagram" | "steps";
   /** On-canvas legend filter: isolate ONE leg category (a legendCategory key —
       settlement, auth, fee, refund, message) or null = show all. Composes on
-      top of the internal detail filtering. Reset to null whenever a new flow
+      top of the detail dial's edge filtering. Reset to null whenever a new flow
       is generated/loaded so a fresh diagram opens showing everything. */
   edgeFilter: string | null;
   /** Story lens (money / message / exception) for focus+context — dims the legs
       outside the chosen story instead of removing them, so the full flow still
       reads. Composes with edgeFilter. "all" = no lens. Reset with a new flow. */
   lens: FlowLens;
+  /** The active layer set (layer chips). Shift-click adds a layer, a plain
+      click isolates one, "all" resets. Always kept in step with `lens`. */
+  layers: FlowLens[];
+  /** Time tags on the arrows (the Timing chip). A display overlay only. */
+  timing: boolean;
+  /** Layer chip click: plain isolates, `add` (shift or More menu) toggles.
+      See lib/state/layerChips.ts. */
+  chipClick: (key: ChipKey, add: boolean) => void;
   /** Arrival focus for a glossary "See it move" deep link: while set, buildEdges
       dims every leg except the target element's so the eye lands on the right
       leg. Cleared on the FIRST interaction (any select, lens/legend/detail/view
@@ -152,16 +177,13 @@ type StudioState = {
   flashExportToast: (message: string) => void;
   setPopover: (popover: PopoverId) => void;
   setChatOpen: (open: boolean) => void;
+  /** Text to place IN the chat composer without sending (e.g. an unproven
+      ?q= handoff, security review M1). ChatDock consumes and clears it. */
+  composerPrefill: string | null;
+  setComposerPrefill: (text: string | null) => void;
   setLegendOpen: (open: boolean) => void;
   setMobileView: (v: "diagram" | "steps") => void;
-  /** True while a generation/replay is actively streaming ops onto the canvas.
-      While on, Studio renders the live canvas (standard density) instead of the
-      StoryStrip, so the strip can't thrash per streamed op. Distinct
-      from `busy`, which is also true during prose-only turns. */
-  drawing: boolean;
-  /** True once the user has explicitly changed reader mode this session.
-      Retains the legacy name while old UI call sites migrate. */
-  detailTouched: boolean;
+  setEdgeFilter: (key: string | null) => void;
   setLens: (lens: FlowLens) => void;
   setArrivalFocus: (focus: Selected) => void;
   saveMyFlow: () => void;
@@ -171,35 +193,35 @@ type StudioState = {
   loadFlow: (flow: FlowOfFunds, note?: string) => void;
 
   send: (prompt: string, capability?: Capability) => Promise<void>;
-  /** Stop the in-flight generation (tool turns roll back) or skip the seed
-      replay animation. Safe to call when idle. */
+  /** Stop the in-flight generation (tool turns roll back). Safe to call when
+      idle. */
   stop: () => void;
-  loadSeed: (
-    seedId: string,
-    opts?: { userText?: string; introText?: string; extraFollowups?: FollowUp[] },
-  ) => Promise<void>;
-  /** Re-run the last seed-mapped prompt as a real AI generation (the "rebuild it
-      fresh" chip inside the verified view — a plain send() would infer an edit
-      over the loaded seed). No-op if none pending. */
-  rebuildFresh: () => void;
-  /** Load the audited seed the last live generate mapped to, verbatim and
-      instant, to compare against the live draw. No-op if none pending. */
-  showVerified: (seedId?: string) => void;
-  skipToVerified: () => void;
   select: (selected: Selected) => void;
-  setReaderMode: (readerMode: ReaderMode) => void;
-  /** Legacy adapter. New consumers should use setReaderMode. */
+  /** What a click on a party or arrow opens: a plain explanation first
+      ("explain"), with editing one button away ("edit"). select() always resets
+      to "explain"; adding a party or connection opens straight into "edit". */
+  inspectMode: "explain" | "edit";
+  setInspectMode: (mode: "explain" | "edit") => void;
+  /** Owner-only QA view (?debug=1 with a valid admin cookie): shows model,
+      token counts and internal provenance tiers. Always false for visitors. */
+  debug: boolean;
+  setDebug: (debug: boolean) => void;
   setDetail: (detail: DetailLevel) => void;
   setViewMode: (viewMode: ViewMode) => void;
   undo: () => void;
   setNodePosition: (id: string, position: { x: number; y: number }) => void;
   clear: () => void;
   /** Direct-manipulation edits — same op vocabulary the agent uses, with undo. */
+  addParty: () => void;
+  connectParties: (source: string, target: string) => void;
+  hideOtherLayers: boolean;
+  setHideOtherLayers: (hide: boolean) => void;
   editNode: (id: string, patch: Record<string, unknown>) => void;
   editEdge: (id: string, patch: Record<string, unknown>) => void;
   removeSelected: () => void;
   setTitle: (title: string) => void;
 };
+
 
 /** Anonymous, client-generated session id sent with each /api/agent request so
     the operator can group a visitor's questions in the conversation log (beta
@@ -245,6 +267,7 @@ export function looksPaused(status: number | null, message: string | null): bool
     m.includes("quota") ||
     m.includes("exceeded your current quota") ||
     m.includes("generation is paused") ||
+    m.includes("diagrams are paused") ||
     m.includes("daily ai budget") ||
     m.includes("daily generation limit") ||
     // Anthropic org spend cap leaks this phrasing if raw text ever reaches the
@@ -271,32 +294,46 @@ function friendlyHttpError(status: number, serverError: string | null): string {
     case 403:
       // Bot check / same-origin guard. For a real user in the studio this is a
       // failed or expired Turnstile challenge — a refresh mints a fresh token.
-      return serverError ?? "Quick security check didn't pass. Refresh the page and try again.";
+      return serverError ?? "The security check didn't pass. Refresh the page and try again.";
     case 429:
       // "Going a bit fast" — server already phrases this kindly; keep its copy.
-      return serverError ?? "You're going a bit fast. Give it a moment and try again.";
+      return serverError ?? "Too many requests in a short time. Wait a moment and try again.";
     case 503:
       // Honest daily-cap message comes from the server; keep it verbatim.
-      return serverError ?? "Live generation is paused for today. Templates and saved flows still work, try again tomorrow.";
+      return serverError ?? "New diagrams are paused for today. Saved flows, editing and sharing still work. Try again tomorrow.";
     case 413:
-      return serverError ?? "That request was a bit too large. Try a shorter prompt or a simpler flow.";
+      return serverError ?? "That request is too large. Try a shorter prompt or a simpler flow.";
     case 400:
-      // A nonsense / un-renderable ask: soft, in-voice, never a hard error.
-      return "Mostly harmless. But I can't map that one. Try rephrasing, or load a template to keep going.";
+      // A nonsense / un-renderable ask: soft, plain, never a hard error.
+      return "That request couldn't be turned into a diagram. Try rephrasing it.";
     default:
       if (status >= 500)
-        return "The studio hit a snag on our end. Give it another try in a moment, or load a template to keep going.";
-      return "That didn't go through. Try again, or load a template to keep going.";
+        return "The studio ran into a problem on our end. Try again in a moment.";
+      return "That didn't go through. Try again.";
   }
 }
 
 /** A content edit over an audited seed means the canvas no longer matches the
     template — the exhibit footer must stop claiming operator-source grounding.
-    Layout moves and retitles are presentation, not content, and stay exempt. */
-const withEditedSource = (flow: FlowOfFunds): FlowOfFunds =>
+    Layout moves and retitles are presentation, not content, and stay exempt.
+
+    Exported so the unit tests can assert the one invariant this product cannot
+    get wrong: the instant an audited template is reshaped, sourceProvenance()
+    must stop calling it grounded, on the badge AND in the exported footer. */
+export const withEditedSource = (flow: FlowOfFunds): FlowOfFunds =>
   flow.metadata.source === "seed"
     ? { ...flow, metadata: { ...flow.metadata, source: "user-edited" as const } }
     : flow;
+
+/** A HAND edit (element editor, add party, connect, delete) changes the
+    diagram's authorship whatever it started as: an AI-drawn flow the user has
+    corrected is no longer only "Drawn by AI", so the header badge reads
+    "Edited" (2026-10-01 audit: a rename left it on "Drawn by AI"). Agent ops
+    keep using withEditedSource, so an AI edit of an AI flow stays AI. */
+export const withHandEditedSource = (flow: FlowOfFunds): FlowOfFunds =>
+  flow.metadata.source === "user-edited"
+    ? flow
+    : { ...flow, metadata: { ...flow.metadata, source: "user-edited" as const } };
 
 /** Merge a `metadata.provenance = "user-edited"` stamp into an element patch,
     preserving any existing element metadata (emoji, source URL, overrides). The
@@ -315,15 +352,12 @@ const stampElementEdited = (
   return { ...patch, metadata: mergedMeta };
 };
 
+/** Appended when a new diagram replaced the one on the canvas. */
+export const NEW_DIAGRAM_NOTE = "We started a new diagram for this. Undo brings back the previous one.";
+
 /** Module-level abort plumbing — function values don't belong in zustand state. */
 let activeAbort: AbortController | null = null;
 let abortReason: "user" | "stalled" | null = null;
-// When set, the in-flight generate is being aborted specifically to jump to the
-// audited seed (the "skip the wait" escape during a live draw). The generate's
-// finally hook reads it AFTER the stream fully settles and busy flips false, then
-// loads the seed — so the seed load can never race the abort's own state cleanup
-// (which restores the pre-run flow and clears busy).
-let pendingVerifiedSkipId: string | null = null;
 /** Auto-clear timer for the transient post-export toast (flashExportToast). */
 let exportToastTimer: ReturnType<typeof setTimeout> | null = null;
 // No-event timeout. A generate turn can reason silently for 60-90s before the
@@ -335,79 +369,113 @@ let exportToastTimer: ReturnType<typeof setTimeout> | null = null;
 // valid long generations.)
 const WATCHDOG_MS = 120_000;
 
-/** Witty, payments-themed, boardroom-appropriate lines shown while a request is
-    in flight. Dry, not goofy — they read like an in-joke a payments team would
-    smile at, never slapstick. Cycled client-side (see startWaitRotation) so a
-    long generation never reads as a frozen screen, and so the wait has a little
-    personality without the server having to narrate. Node/edge LABELS stay
-    clean and boardroom-ready; the wit lives only here, in the transient status. */
-export const FUNNY_WAIT_MESSAGES = [
-  // The Guide's standard advice — its natural home is the wait, not the help panel.
-  "Don't Panic. Drawing your flow…",
-  "Chasing down the missing settlement leg…",
-  "Negotiating interchange with the network…",
-  "Untangling the nostro from the vostro…",
-  "Teaching the ACH batch some manners…",
-  "Politely interrogating SWIFT…",
-  "Asking FedNow to please hurry…",
-  "Counting basis points by hand…",
-  "Double-checking who's the issuer of record…",
-  "Routing funds through very official pipes…",
-  "Waking up the settlement window…",
-  "Reconciling with the ledger gremlins…",
-  "Confirming the sponsor bank is awake…",
-  "Netting positions before the cutoff…",
-  "Drawing arrows that mean money…",
-] as const;
-
-const WAIT_ROTATE_MS = 3500;
-/** Handle for the in-flight wait-message rotation; cleared when the turn ends. */
-let waitRotation: ReturnType<typeof setInterval> | null = null;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
+/**
+ * Would "New diagram" throw away something the user can't get back?
+ *  - an unedited library template (source "seed") can be reopened from the
+ *    library, so only the user's own questions on it count as work;
+ *  - any other diagram counts unless an identical copy is in My flows;
+ *  - an empty canvas (for example after a refused first prompt) has nothing
+ *    worth confirming.
+ */
+export function hasUnsavedWork(s: {
+  flow: FlowOfFunds | null;
+  messages: ChatMessage[];
+  myFlows: SavedFlow[];
+}): boolean {
+  const { flow } = s;
+  if (!flow) return false;
+  const userTurns = s.messages.filter((m) => m.role === "user").length;
+  if (flow.metadata.source === "seed") return userTurns > 1;
+  const current = validateFlow(flow);
+  const snapshot = JSON.stringify(current.ok ? current.flow : flow);
+  return !s.myFlows.some((slot) => slot.flow.id === flow.id && JSON.stringify(slot.flow) === snapshot);
 }
 
-/** Start cycling FUNNY_WAIT_MESSAGES into statusMessage every ~3.5s while busy.
-    The first line shows immediately. Under prefers-reduced-motion we show ONE
-    calm line and do not rotate (no recurring text changes / flashing). Server
-    `status` events for genuine phase shifts ("Validating and repairing…") still
-    win — they overwrite statusMessage directly in send(); the rotation simply
-    resumes its cadence afterward. Always paired with stopWaitRotation(). */
-function startWaitRotation(set: (partial: Partial<StudioState>) => void) {
-  stopWaitRotation();
-  const pick = (i: number) => set({ statusMessage: FUNNY_WAIT_MESSAGES[i % FUNNY_WAIT_MESSAGES.length] });
-  // Random start so back-to-back turns don't always open on the same line.
-  let i = Math.floor(Math.random() * FUNNY_WAIT_MESSAGES.length);
-  pick(i);
-  if (prefersReducedMotion()) return; // single static line, no rotation
-  waitRotation = setInterval(() => {
-    i += 1;
-    pick(i);
-  }, WAIT_ROTATE_MS);
+// What a reader asks about a step: what happens, why, what is, whether money
+// moves. "Does the money actually move" names a verb the edit check knows.
+const STEP_QUESTION =
+  /\b(?:what happens|what(?:'s| is| are| does| do)|why|when does|who (?:holds|pays|sends|gets|keeps)|(?:does|do|did) (?:any |the )?(?:money|funds|cash|value)(?: \w+)? (?:actually |really )?(?:move|go|leave|settle|change hands)|is (?:any |the )?money (?:actually |really )?(?:moving|moved))\b/i;
+// An instruction to change the diagram somewhere in the message: an edit verb
+// at the start, after punctuation, or after a request phrase. Bare "move" only
+// counts with an object ("move step 3", "move it"), never "does money move".
+const EDIT_INSTRUCTION =
+  /(?:^|[.;:!?,]\s*|\b(?:and|then|also|please|pls|not|can you|could you|would you|let's|lets|should we|we should|i want to|i'd like to|i need to)\s+)(?:add|remove|rename|change|swap|insert|delete|retitle|relabel|reroute|update|split|merge|move (?:it|them|this|that|step|leg|the (?:\w+ )?(?:box|node|party|leg|step|arrow)))\b/i;
+
+/** True for a question about the diagram's steps, with no edit instruction in it. */
+export function isStepQuestion(prompt: string): boolean {
+  const p = prompt.trim();
+  if (!p || /^what if\b/i.test(p)) return false;
+  return STEP_QUESTION.test(p) && !EDIT_INSTRUCTION.test(p);
 }
 
-function stopWaitRotation() {
-  if (waitRotation) {
-    clearInterval(waitRotation);
-    waitRotation = null;
-  }
+/** True when `prompt` is one of the suggestion chips the current diagram
+    offered (its follow-ups), tapped or typed word for word. */
+export function isOwnFollowup(prompt: string, followups: ReadonlyArray<Pick<FollowUp, "prompt" | "label">>): boolean {
+  const said = prompt.trim().toLowerCase();
+  return !!said && followups.some((f) => f.prompt.trim().toLowerCase() === said || f.label?.trim().toLowerCase() === said);
 }
 
-function inferCapability(prompt: string, flow: FlowOfFunds | null): Capability {
+/**
+ * The capability a prompt runs as. With `followups` (the chips the diagram on
+ * screen offered), a chip is about THAT diagram (2026-10-07 e2e QA: tapping
+ * "Show the settlement between the banks" on a remittance ran as a generate
+ * and replaced the diagram): it is answered, edited or re-viewed, never a new
+ * diagram. The model can still start one (start_new_diagram) when the chip
+ * really names another payment.
+ */
+export function inferCapability(prompt: string, flow: FlowOfFunds | null, followups?: ReadonlyArray<Pick<FollowUp, "prompt" | "label">>): Capability {
+  const cap = inferFromWords(prompt, flow);
+  if (cap === "generate" && flow && isOwnFollowup(prompt, [...(followups ?? []), ...(flow.suggestedFollowups ?? [])])) return "edit";
+  return cap;
+}
+
+function inferFromWords(prompt: string, flow: FlowOfFunds | null): Capability {
   if (!flow) return "generate";
   if (/^(critique|review|check|audit|stress)/i.test(prompt)) return "critique";
+  // A DIFFERENT payment than the one on the canvas (QA round 3: "pay a
+  // supplier in Vietnam" after an e-Transfer, "how does payroll work?" after a
+  // wire) is a new diagram, even when it is phrased as a question ("how does
+  // money move when I tap my card?" used to hit the edit verb "move").
+  // isNewTopic itself leaves edits ("change the rail to FedNow", "add a
+  // USDC leg"), transforms ("make it instant"), definitions, comparisons with
+  // the canvas and operator reshapes alone. The old diagram stays one undo
+  // away (send() pushes it onto the history).
+  if (isNewTopic(prompt, flow)) return "generate";
+  // A question about a step on the canvas is answered, not drawn: "In step 3,
+  // from RBC to TD, what happens, and does money actually move?" used to hit
+  // the edit verb "move" below, ran as an edit that drew nothing, and was
+  // logged as refused. Checked before the edit verbs; an actual instruction in
+  // the same message ("why is it Visa? Change it to Mastercard") still edits.
+  if (isStepQuestion(prompt)) return "explain";
   // Edit intent outranks question-shaped openings: "What if we add a refund
   // leg?" must reach the tools, not get answered in prose.
   if (/\b(add|remove|rename|change|swap|insert|delete|retitle|relabel|reroute|update|move|split|merge)\b/i.test(prompt))
     return "edit";
+  // "What if it's a debit card?" asks for the variant drawn, not a lecture
+  // (QA round 3: a prose answer about Visa Debit on a Canadian flow). The
+  // model reshapes it, or starts a new diagram when it is another payment.
+  if (/^what if\b/i.test(prompt) && paymentFamilies(prompt).size) return "edit";
   if (/^(explain|what|why|how|who|describe|tell|walk|narrate)/i.test(prompt)) return "explain";
   if (/\b(new flow|start over|from scratch|instead show|generate a)\b/i.test(prompt))
     return "generate";
+  // An OPERATOR reshaping the loaded flow onto THEIR stack is an EDIT, even when
+  // the sentence opens with a scene-setting verb ("Draw our stack with Column as
+  // our sponsor bank", "Show our program, Peoples Trust is the issuer", "Map our
+  // setup onto this"). Without this branch those fall to the generate check
+  // below, and generate is total destruction: send() nulls the canvas, seeds a
+  // brand-new flow id, and tells the model to build from scratch without
+  // referencing the old parties. Every node id, every edge id, and the whole
+  // layout are reissued — which is exactly what the surgical-ops doctrine in
+  // prompt.ts ("Reshape through ops, never a redraw") exists to protect. The
+  // detection is the SHARED one from @/lib/agent/signals, the same predicate the
+  // scope gate and the system prompt key off, so the three can never drift.
+  // Placed AFTER the explicit new-flow check above, so "start over" / "from
+  // scratch" / "new flow" still escape to a genuine regenerate.
+  if (mentionsOwnStack(prompt)) return "edit";
+  // A deeper layer of the payment on screen ("Show the settlement between the
+  // banks", "Show how the float gets topped up") is an edit of that diagram,
+  // not a new one, though it opens with "Show" (signals.ts isLayerRequest).
+  if (isLayerRequest(prompt, flow)) return "edit";
   // A prompt that OPENS with a "draw me a new diagram" verb is a fresh
   // generation, not an edit of the current canvas — even when a flow already
   // exists. This catches the frankenflow repro ("Show a US ACH payroll…" typed
@@ -420,45 +488,56 @@ function inferCapability(prompt: string, flow: FlowOfFunds | null): Capability {
   return "edit";
 }
 
-/** A reviewed template is the default shortcut only for an ordinary generate.
- * An explicit generate is the user's escape hatch back to a fresh AI draw. */
-export function shouldUseReviewedFastPath(
-  explicitCapability: Capability | undefined,
-  inferredCapability: Capability,
-): boolean {
-  return explicitCapability === undefined && inferredCapability === "generate";
+/** The opening density when a flow is loaded. The diagram is the deliverable:
+    on desktop a flow always opens at "standard" showing the real network, no
+    matter how many nodes or edges it has (density is managed with lanes,
+    sequence numbers, and hierarchy, not by hiding information). "Simple"
+    (overview) remains a reading choice via the detail dial or the 1/2/3 keys
+    (setDetail), never the hidden default. */
+function smartDetail(_flow: FlowOfFunds): DetailLevel {
+  // On a phone, still open at the leanest level — overview nodes are ~half the
+  // width of standard ones, so the diagram fits the screen far better. Users
+  // can bump the detail dial up.
+  return isMobileNow() ? "overview" : "standard";
 }
 
 export const useStudio = create<StudioState>((set, get) => ({
+  hideOtherLayers: true,
+  setHideOtherLayers: (hideOtherLayers) => set({ hideOtherLayers }),
   messages: [],
   flow: null,
   followups: [],
-  lastSeedPrompt: null,
-  verifiedSeedId: null,
+  lastDrawn: null,
   selected: null,
   busy: false,
-  drawing: false,
-  detailTouched: false,
   statusMessage: null,
+  thinking: null,
+  advanceAside: (key, reducedMotion) =>
+    set((s) => {
+      if (!s.thinking) return {};
+      const next = advanceAside(s.thinking, key, reducedMotion);
+      return next === s.thinking ? {} : { thinking: next };
+    }),
   provider: null,
   paused: false,
   history: [],
-  readerMode: "story",
-  // Mobile opens lean + with the legend collapsed so a shared-link first paint
-  // fits the screen instead of overflowing (see FlowCanvas).
-  detail: detailForReaderMode("story"),
+  // Mobile opens lean so a shared-link first paint fits the screen instead of
+  // overflowing (see smartDetail / FlowCanvas).
+  detail: isMobileNow() ? "overview" : "standard",
   // Open in the familiar compact map; the swimlane view is one toggle away.
   viewMode: "map",
   popover: null,
-  // The payment document is the default surface. Generation opens the drawer
-  // when progress or a response needs attention; a loaded template stays quiet.
-  chatOpen: false,
-  legendOpen: !isMobileNow(),
-  // Mobile opens on the ordered step view so the first read is legible without
-  // pinch-zoom. The spatial map stays one tap away. Desktop ignores this flag.
-  mobileView: isMobileNow() ? "steps" : "diagram",
+  chatOpen: true,
+  // Legend starts COLLAPSED everywhere (tier discipline: it's a pill until
+  // asked for). The FlowCanvas legend pill makes expanding it one click, and
+  // setLegendOpen honors whatever the user chooses from there.
+  legendOpen: false,
+  // The phone opens on the full-bleed canvas (a vertical layout with the
+  // other layers hidden, so it reads at phone width); the Steps list opens as
+  // a bottom sheet from the prompt bar or the top bar.
+  mobileView: "diagram",
   edgeFilter: null,
-  lens: "all",
+  ...layerState(DEFAULT_LAYERS),
   arrivalFocus: null,
   myFlows: [],
   savedFlash: false,
@@ -470,9 +549,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   select: (selected) =>
     set(
       selected
-        ? { selected, popover: null, arrivalFocus: null, walkStep: null }
+        ? { selected, inspectMode: "explain", popover: null, arrivalFocus: null, walkStep: null }
         : { selected, arrivalFocus: null, walkStep: null },
     ),
+  inspectMode: "explain",
+  setInspectMode: (inspectMode) => set({ inspectMode }),
+  debug: false,
+  setDebug: (debug) => set({ debug }),
 
   // Guided walkthrough. The store only holds the index; the canvas derives the
   // ordinal-sorted visible legs, clamps, and ends the walk when the index runs
@@ -496,18 +579,37 @@ export const useStudio = create<StudioState>((set, get) => ({
     }, 6000);
   },
 
-  setPopover: (popover) => set(popover ? { popover, selected: null } : { popover }),
+  setPopover: (popover) => {
+    // The Save & share menu opening is the top of the share funnel. Fired from
+    // here so every way in (the Share button, the overflow menu) counts once.
+    if (popover === "export" && get().popover !== "export" && get().flow) track("share_opened");
+    set(popover ? { popover, selected: null } : { popover });
+  },
 
   setChatOpen: (chatOpen) => set({ chatOpen }),
+  composerPrefill: null,
+  setComposerPrefill: (composerPrefill) => set({ composerPrefill }),
 
   setLegendOpen: (legendOpen) => set({ legendOpen }),
   setMobileView: (mobileView) => set({ mobileView }),
 
+  setEdgeFilter: (edgeFilter) => set({ edgeFilter, arrivalFocus: null, walkStep: null }),
   // Picking a lens is always a clean reset: it also clears any fine colour focus
   // the AI set (edgeFilter), so every caller — desktop legend AND mobile segments
   // — gets the same behaviour for free (was only done at the desktop call site).
-  setLens: (lens) => set({ lens, edgeFilter: null, arrivalFocus: null, walkStep: null }),
-
+  setLens: (lens) => {
+    const from = get().lens;
+    set({ ...layerState(lens), selected: null, edgeFilter: null, arrivalFocus: null, walkStep: null });
+    if (from !== lens) track("layer_changed", { lens, from });
+  },
+  timing: false,
+  chipClick: (key, add) => {
+    const { lens: from, layers, timing } = get();
+    const next = chipClick({ layers, timing }, key, add);
+    const state = layerState(next.layers);
+    set({ ...state, timing: next.timing, selected: null, edgeFilter: null, arrivalFocus: null, walkStep: null });
+    if (key === "timing" || from !== state.lens || add) track("layer_changed", { lens: key, from });
+  },
   setArrivalFocus: (arrivalFocus) => set({ arrivalFocus }),
 
   stop: () => {
@@ -559,18 +661,14 @@ export const useStudio = create<StudioState>((set, get) => ({
   loadFlow: (flow, note) => {
     const result = validateFlow(flow);
     if (!result.ok) return;
-    // Determinism pass on entry: canonical lane order + dense ordinals, so a
-    // reopened/imported/shared flow lands on the same stage as a fresh one.
-    const normalized = normalizeFlowStructure(result.flow);
     set((s) => ({
       history: s.flow ? [...s.history.slice(-19), s.flow] : s.history,
-      flow: normalized,
-      readerMode: "story",
-      detail: detailForReaderMode("story"),
+      flow: normalizeFlowStructure(result.flow),
+      detail: smartDetail(result.flow),
       viewMode: "map",
       selected: null,
       edgeFilter: null,
-      lens: "all",
+      ...layerState(DEFAULT_LAYERS),
       arrivalFocus: null, walkStep: null,
       followups: result.flow.suggestedFollowups ?? [],
       messages: note
@@ -579,32 +677,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     }));
   },
 
-  // Story is a clean reset: filters and alternate layouts belong to the deeper
-  // System view, so Story always returns to the stable left-to-right map.
-  setReaderMode: (readerMode) =>
-    set(
-      readerMode === "story"
-        ? {
-            readerMode,
-            detail: detailForReaderMode(readerMode, get().drawing),
-            detailTouched: true,
-            lens: "all",
-            edgeFilter: null,
-            viewMode: "map",
-            arrivalFocus: null,
-            walkStep: null,
-          }
-        : {
-            readerMode,
-            detail: detailForReaderMode(readerMode, get().drawing),
-            detailTouched: true,
-            arrivalFocus: null,
-            walkStep: null,
-          },
-    ),
-
-  // Transitional adapter for UI call sites that still speak DetailLevel.
-  setDetail: (detail) => get().setReaderMode(readerModeFromDetail(detail)),
+  setDetail: (detail) => set({ detail, arrivalFocus: null, walkStep: null }),
 
   setViewMode: (viewMode) => set({ viewMode, arrivalFocus: null, walkStep: null }),
 
@@ -612,7 +685,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     const { history } = get();
     if (!history.length) return;
     const prev = history[history.length - 1];
-    set({ flow: prev, history: history.slice(0, -1), selected: null, edgeFilter: null, lens: "all", arrivalFocus: null, walkStep: null });
+    // The restored diagram brings back its own chips, never the undone turn's.
+    set({ flow: prev, history: history.slice(0, -1), followups: prev.suggestedFollowups ?? [], selected: null, edgeFilter: null, ...layerState(DEFAULT_LAYERS), arrivalFocus: null, walkStep: null });
   },
 
   clear: () => {
@@ -649,12 +723,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       flow: null,
       messages: [],
       followups: [],
-      readerMode: "story",
-      detail: detailForReaderMode("story"),
-      viewMode: "map",
+      lastDrawn: null,
       selected: null,
       edgeFilter: null,
-      lens: "all",
+      ...layerState(DEFAULT_LAYERS),
       arrivalFocus: null, walkStep: null,
       history: [],
       paused: false,
@@ -664,14 +736,33 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   setNodePosition: (id, position) => {
-    const { flow } = get();
-    if (!flow) return;
-    set({
-      flow: {
-        ...flow,
-        nodes: flow.nodes.map((n) => (n.id === id ? { ...n, position } : n)),
-      },
-    });
+    const { flow, busy } = get();
+    if (!flow || busy) return;
+    const current = flow.nodes.find((n) => n.id === id);
+    if (!current || (current.position?.x === position.x && current.position?.y === position.y)) return;
+    set((s) => ({ history: [...s.history.slice(-19), flow], flow: { ...flow, nodes: flow.nodes.map((n) => n.id === id ? { ...n, position } : n) } }));
+    trackFirstEdit("drag");
+  },
+
+  addParty: () => {
+    const { flow, busy } = get();
+    if (!flow || busy) return;
+    const id = nanoid();
+    const next = applyOp(flow, { op: "add_node", id, label: "New party", type: "institution" });
+    next.nodes = next.nodes.map((n) => n.id === id ? { ...n, metadata: { provenance: "user-edited" } } : n);
+    set((s) => ({ history: [...s.history.slice(-19), flow], flow: withHandEditedSource(next), selected: { kind: "node", id }, inspectMode: "edit" }));
+    trackFirstEdit("add_party");
+  },
+
+  connectParties: (source, target) => {
+    const { flow, busy, lens, layers } = get();
+    if (!flow || busy || source === target || !flow.nodes.some((n) => n.id === source) || !flow.nodes.some((n) => n.id === target)) return;
+    const id = nanoid();
+    const message = lens === "message";
+    const next = applyOp(flow, { op: "add_edge", id, source, target, type: message ? "notification" : "transfer", layers: [message ? "message" : "money"], rail: "Not specified", currency: flow.metadata.currencies[0] ?? "CAD", direction: "unidirectional", label: "New connection", ordinal: Math.max(0, ...flow.edges.map((e) => e.ordinal ?? 0)) + 1 });
+    next.edges = next.edges.map((e) => e.id === id ? { ...e, metadata: { provenance: "user-edited" } } : e);
+    set((s) => ({ history: [...s.history.slice(-19), flow], flow: withHandEditedSource(next), selected: { kind: "edge", id }, inspectMode: "edit", ...layerState(layers.includes("all") || layers.includes(message ? "message" : "money") ? layers : [...layers, message ? "message" : "money"]), edgeFilter: null, arrivalFocus: null, walkStep: null }));
+    trackFirstEdit("connect");
   },
 
   editNode: (id, patch) => {
@@ -686,8 +777,9 @@ export const useStudio = create<StudioState>((set, get) => ({
     const op = { op: "update_node", id, set: set_ } as FlowOp;
     set((s) => ({
       history: [...s.history.slice(-19), flow],
-      flow: withEditedSource(applyOp(flow, op)),
+      flow: normalizeFlowStructure(withHandEditedSource(applyOp(flow, op))),
     }));
+    trackFirstEdit("editor_node");
   },
 
   editEdge: (id, patch) => {
@@ -697,10 +789,9 @@ export const useStudio = create<StudioState>((set, get) => ({
     const op = { op: "update_edge", id, set: set_ } as FlowOp;
     set((s) => ({
       history: [...s.history.slice(-19), flow],
-      // Re-normalize so a hand-typed ordinal (gaps, duplicates) lands back on
-      // dense 1..n — the numbers the user sees are always the numbers stored.
-      flow: normalizeFlowStructure(withEditedSource(applyOp(flow, op))),
+      flow: normalizeFlowStructure(withHandEditedSource(applyOp(flow, op))),
     }));
+    trackFirstEdit("editor_edge");
   },
 
   removeSelected: () => {
@@ -712,9 +803,10 @@ export const useStudio = create<StudioState>((set, get) => ({
     } as FlowOp;
     set((s) => ({
       history: [...s.history.slice(-19), flow],
-      flow: withEditedSource(applyOp(flow, op)),
+      flow: normalizeFlowStructure(withHandEditedSource(applyOp(flow, op))),
       selected: null,
     }));
+    trackFirstEdit("remove");
   },
 
   setTitle: (title) => {
@@ -735,179 +827,22 @@ export const useStudio = create<StudioState>((set, get) => ({
       history: [...s.history.slice(-19), flow],
       flow: applyOp(flow, op),
     }));
-  },
-
-  loadSeed: async (seedId, opts) => {
-    const seed = FLOW_CATALOG[seedId];
-    if (!seed || get().busy) return;
-    const completedAtStart = Date.now();
-    const msgId = nanoid(8);
-    set((s) => ({
-      busy: true,
-      followups: [],
-      readerMode: "story",
-      detail: detailForReaderMode("story"),
-      edgeFilter: null,
-      lens: "all",
-      arrivalFocus: null, walkStep: null,
-      viewMode: "map",
-      // A seed replay IS the audited version — no "audited version" left to offer,
-      // so clear any lingering match. Also stops the mid-draw "skip the wait" chip
-      // from rendering (dead) over an unrelated library/verified replay.
-      verifiedSeedId: null,
-      history: s.flow ? [...s.history.slice(-19), s.flow] : s.history,
-      messages: [
-        ...s.messages,
-        // A direct library click uses the seed's own title/narrative; the
-        // prompt fast-path passes the user's own words + a tailored intro.
-        { id: nanoid(8), role: "user", text: opts?.userText ?? seed.metadata.title },
-        { id: msgId, role: "assistant", text: opts?.introText ?? seed.metadata.narrative ?? "" },
-      ],
-    }));
-    // Curated templates load as one complete document. Incremental replay made
-    // Story briefly state conclusions from half-built flows, which was slower
-    // and less trustworthy than the instant local load users were promised.
-    const draft = structuredClone(seed);
-    const result = validateFlow(draft);
-    set({
-      busy: false,
-      drawing: false,
-      readerMode: "story",
-      detail: detailForReaderMode("story"),
-      viewMode: "map",
-      edgeFilter: null,
-      lens: "all",
-      arrivalFocus: null,
-      walkStep: null,
-      flow: normalizeFlowStructure(result.ok ? result.flow : (draft as FlowOfFunds)),
-      followups: [
-        ...(opts?.extraFollowups ?? []),
-        ...(result.ok ? (result.flow.suggestedFollowups ?? []) : []),
-      ],
-    });
-    track("seed_loaded", { seedId, ok: result.ok, via: opts?.userText ? "prompt" : "library" });
-    track("flow_completed", {
-      result_type: "reviewed_template",
-      seedId,
-      ok: result.ok,
-      ms_total: Date.now() - completedAtStart,
-    });
-  },
-
-  rebuildFresh: () => {
-    const p = get().lastSeedPrompt;
-    // Force capability "generate": a plain send() over the loaded seed would
-    // infer an EDIT, not a fresh draw.
-    if (p && !get().busy) void get().send(p, "generate");
-  },
-
-  // "Skip the wait" during a live draw whose prompt maps to an audited seed:
-  // abort the in-flight generation and hand the user the instant hand-verified
-  // version instead. We DON'T load the seed here — a load now would race the
-  // abort's own cleanup (which restores the pre-run flow and flips busy). Instead
-  // we stash the seed id and let the generate's finally hook load it once the
-  // stream has fully settled. No-op unless a matched live draw is in flight.
-  skipToVerified: () => {
-    const { busy, verifiedSeedId } = get();
-    if (!busy || !verifiedSeedId || !activeAbort) return;
-    pendingVerifiedSkipId = verifiedSeedId;
-    abortReason = "user";
-    activeAbort.abort();
-  },
-
-  showVerified: (seedId) => {
-    // Prefer an explicitly-passed id (the skip-to-verified finally hook captures
-    // it up front so a mid-send drift of verifiedSeedId could never load the
-    // wrong seed); fall back to the current match for the post-draw compare chip.
-    const id = seedId ?? get().verifiedSeedId;
-    const seed = id ? FLOW_CATALOG[id] : null;
-    if (!id || !seed || get().busy) return;
-    void get().loadSeed(id, {
-      userText: "Show the curated template",
-      introText: `Here's the curated **${seed.metadata.title}** template from the library, for comparison. It loads instantly with its source notes and caveats. Rebuild it with the AI to go back to a fresh draw.\n\n${seed.metadata.narrative ?? ""}`,
-      extraFollowups: [
-        {
-          id: REBUILD_FOLLOWUP_ID,
-          prompt: "Rebuild with the AI",
-          rationale: "Draw a fresh version with the AI instead of the saved template",
-        },
-      ],
-    });
+    trackFirstEdit("title");
   },
 
   send: async (prompt, capability) => {
     const state = get();
     if (state.busy || !prompt.trim()) return;
 
-    // Easter egg: a few iconic phrases, typed alone, load ONE pre-built flow set
-    // in the Hitchhiker's Guide universe with a Guide-style explainer. It runs
-    // entirely client-side — no AI call, no spend — and it's a fixed flow, not a
-    // generative mode, so it can't be used to pull the assistant off its scope.
-    if (HITCHHIKER_TRIGGER.test(prompt.trim())) {
-      const flow = buildHitchhikerFlow();
-      set((s) => ({
-        flow,
-        readerMode: "story",
-        detail: detailForReaderMode("story"),
-        viewMode: "map",
-        selected: null,
-        edgeFilter: null,
-        lens: "all",
-        arrivalFocus: null, walkStep: null,
-        popover: null,
-        followups: flow.suggestedFollowups ?? [],
-        verifiedSeedId: null,
-        history: s.flow ? [...s.history.slice(-19), s.flow] : s.history,
-        messages: [
-          ...s.messages,
-          { id: nanoid(8), role: "user", text: prompt },
-          { id: nanoid(8), role: "assistant", text: GUIDE_EXPLAINER },
-        ],
-      }));
-      return;
-    }
-
-    const cap = capability ?? inferCapability(prompt, state.flow);
-
-    // Common, unambiguous asks should feel instant and be more trustworthy than
-    // a fresh model run. Load the hand-audited catalog flow first; the user can
-    // still ask for a custom redraw from the follow-up chip. This also avoids a
-    // 30-90 second wait and paid generation for the studio's own examples.
-    if (shouldUseReviewedFastPath(capability, cap)) {
-      const seedId = matchSeed(prompt);
-      const seed = seedId ? FLOW_CATALOG[seedId] : null;
-      if (seedId && seed) {
-        set({ lastSeedPrompt: prompt });
-        await get().loadSeed(seedId, {
-          userText: prompt,
-          introText: `Here's the curated **${seed.metadata.title}** template from the library. It loaded instantly with its source notes and caveats. Read the Story, open System for every leg, or ask Polaris to adapt it.\n\n${seed.metadata.narrative ?? ""}`,
-          extraFollowups: [
-            {
-              id: REBUILD_FOLLOWUP_ID,
-              prompt: "Redraw with the AI",
-              rationale: "Build a fresh custom version instead of the reviewed template",
-            },
-          ],
-        });
-        return;
-      }
-    }
-
-    // Custom generations draw live. If a future conservative alias maps while
-    // this path is forced explicitly, keep the audited comparison reachable.
-    if (cap === "generate") {
-      const seedId = matchSeed(prompt);
-      set({ verifiedSeedId: seedId, lastSeedPrompt: seedId ? prompt : null });
-    } else {
-      // An edit/critique/explain over the current flow has no "audited version"
-      // to offer — clear any stale match so the compare chip doesn't linger.
-      set({ verifiedSeedId: null });
-    }
+    const cap = capability ?? inferCapability(prompt, state.flow, state.followups);
+    // Funnel: a typed prompt left the composer. Enums only, never the text.
+    // from_share: this tab arrived from a shared diagram (lib/share-ref).
+    track("prompt_submitted", { capability: cap, has_flow: !!state.flow, ...(currentShareRef() ? { from_share: true } : {}) });
 
     const usesTools = cap === "generate" || cap === "edit";
     // A generate is a fresh diagram, never an addition to the current one. The
-    // server already builds every generate from an empty draft (claude.ts /
-    // openai.ts), so the client must mirror that: blow away the rendered flow
+    // server already builds every generate from an empty draft (openai.ts),
+    // so the client must mirror that: blow away the rendered flow
     // up front so NO prior nodes can survive into the new diagram. Without this,
     // a generate-over-an-existing-flow left the old canvas standing until the
     // first op landed and — worse, when a prompt was misrouted to a clone-based
@@ -934,7 +869,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       cap === "critique" ? "reviewing…" : "answering…";
     set((s) => ({
       busy: true,
-      // statusMessage is seeded by the rotation below.
+      statusMessage: null,
+      thinking: { ...startThinking(prompt, Date.now()), drawing: cap === "generate" },
       followups: [],
       popover: null,
       chatOpen: true,
@@ -942,19 +878,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       // the previous diagram can't linger or leak into the fresh one. The old
       // flow is still captured into history just below, so undo restores it.
       // Edit/critique leave the canvas in place — they build on it.
-      ...(cap === "generate"
-        ? {
-            flow: null,
-            readerMode: "story" as const,
-            detail: detailForReaderMode("story"),
-            selected: null,
-            edgeFilter: null,
-            lens: "all" as const,
-            arrivalFocus: null,
-            walkStep: null,
-            viewMode: "map" as const,
-          }
-        : {}),
+      ...(cap === "generate" ? { flow: null, selected: null, edgeFilter: null, ...layerState(DEFAULT_LAYERS), arrivalFocus: null, walkStep: null, viewMode: "map" as const } : {}),
       history:
         usesTools && s.flow ? [...s.history.slice(-19), s.flow] : s.history,
       messages: [
@@ -963,18 +887,16 @@ export const useStudio = create<StudioState>((set, get) => ({
         { id: assistantId, role: "assistant", text: "", meta: modeLabel },
       ],
     }));
-    // Start cycling the funny, payments-themed wait copy into statusMessage
-    // (canvas overlay) immediately, so frame zero already reads as progress.
-    // The chat-bubble meta keeps the calm modeLabel ("drawing the flow…") until
-    // prose or the settled provider meta lands. Stopped in finally.
-    startWaitRotation(set);
-
     const patchAssistant = (patch: Partial<ChatMessage> | ((m: ChatMessage) => ChatMessage)) =>
       set((s) => ({
         messages: s.messages.map((m) =>
           m.id !== assistantId ? m : typeof patch === "function" ? patch(m) : { ...m, ...patch },
         ),
       }));
+
+    // Fold a stream event into the live narration (lib/thinking/narration).
+    const think = (event: ThinkingEvent) =>
+      set((s) => (s.thinking ? { thinking: reduceThinking(s.thinking, event, Date.now()) } : {}));
 
     // Per-run state that survives across the (at most one) automatic retry.
     let working: FlowOfFunds | null = null;
@@ -985,9 +907,35 @@ export const useStudio = create<StudioState>((set, get) => ({
     // single silent retry is worthwhile and whether to flip the `paused` banner.
     let retryable = false; // transient glitch (dropped op / schema rollback / 5xx / dropped stream)
     let pausedFailure = false; // live generation unavailable (quota/cap/outage)
+    // The server refused because this session already has a run in flight
+    // (429 + code run_in_progress). Shown as a calm note, never retried, and
+    // never followed by the "canvas was restored" line.
+    let busyRefusal = false;
+    // The server said the message is too long (413): hand the text back to the
+    // composer so the user can trim it instead of retyping it.
+    let tooLong = false;
+    // Doctrine guard for the FIRST view event of a fresh generation: on desktop
+    // a new flow always opens at "standard" (the diagram is the deliverable),
+    // so an AI-supplied detail of "overview" on that first event is ignored —
+    // lens/focus/viewMode still apply as sent. Later view events in the same
+    // conversation (the user asked for "simpler" mid-chat) apply verbatim.
+    // EXCEPTION: when the generating prompt itself is an explicit keep-it-simple
+    // ask ("keep it simple", "just the basics", "the short version"), the prompt
+    // doctrine tells the model to open at overview — honour that instead of
+    // silently forcing Standard under prose that describes a Simple view.
+    // Reset per attempt in runOnce, consumed by the "view" case below.
+    let firstViewOfGenerate = false;
+    // The server turned this edit into a new diagram (a `reset` event, from
+    // the model's start_new_diagram). Reset per attempt in runOnce.
+    let turnedNew = false;
+    const explicitSimple =
+      cap === "generate" &&
+      /\b(simple|simply|simpler|basics?|short version|high[- ]level|keep it (simple|short))\b/i.test(
+        prompt,
+      );
     let attempts = 0;
     // Why the turn was aborted, if it was — carried out to the agent_turn event
-    // so a deliberate user Stop (or a skip-to-audited jump) never inflates the
+    // so a deliberate user Stop never inflates the
     // "error" outcome bucket the owner watches. runOnce's own finally nulls
     // abortReason before the outer finally runs, so this captures it in time.
     let abortKind: "user" | "stalled" | null = null;
@@ -1015,6 +963,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       sawTerminal = false;
       retryable = false;
       pausedFailure = false;
+      busyRefusal = false;
+      tooLong = false;
+      firstViewOfGenerate = cap === "generate";
+      turnedNew = false;
 
       // Fresh abort plumbing per attempt: the Stop button aborts this controller,
       // and the watchdog aborts it if the stream goes silent — a generation must
@@ -1043,6 +995,8 @@ export const useStudio = create<StudioState>((set, get) => ({
         // so a silent retry mints its own token instead of replaying a consumed
         // one (Cloudflare rejects a reused token as `timeout-or-duplicate`).
         const turnstileToken = await getTurnstileToken();
+        // The request is going out: a real event for the status line.
+        think({ type: "request" });
         const res = await fetch("/api/agent", {
           method: "POST",
           headers: {
@@ -1051,6 +1005,11 @@ export const useStudio = create<StudioState>((set, get) => ({
             // the owner's own test generations don't land in /admin (or its cost
             // stats). Rate limits + the spend kill-switch still apply.
             ...(isOptedOut() ? { "x-fof-notrack": "1" } : {}),
+            // Internal browser (?internal=1, preview, dev, automation): the run
+            // is still logged but tagged, so /admin stats leave it out.
+            ...internalRequestHeaders(),
+            // Owner QA view only; the server re-checks the admin cookie.
+            ...(get().debug ? { "x-fof-debug": "1" } : {}),
           },
           signal: controller.signal,
           body: JSON.stringify({
@@ -1059,10 +1018,6 @@ export const useStudio = create<StudioState>((set, get) => ({
             history: historyTurns,
             currentFlow: snapshot,
             selected: state.selected,
-            // Only meaningful once the user has explicitly changed reader mode —
-            // otherwise it just reports the app default (always Story) and the
-            // model would treat every visitor as "new to payments".
-            requestedDetail: state.detailTouched ? state.detail : undefined,
             // Anonymous session id so the operator can group a visitor's questions
             // in the conversation log (see getSessionId). Not an account.
             sessionId: getSessionId(),
@@ -1075,10 +1030,10 @@ export const useStudio = create<StudioState>((set, get) => ({
           // status code or stack. Prefer the server's own friendly message where
           // it writes one (429 rate-limit, 503 daily-budget, 413 too-large), and
           // fall back to a reassuring sentence per status family otherwise.
-          const serverError = await res
-            .json()
-            .then((j) => (j && typeof j.error === "string" ? j.error : null))
-            .catch(() => null);
+          const body = (await res.json().catch(() => null)) as { error?: unknown; code?: unknown } | null;
+          const serverError = body && typeof body.error === "string" ? body.error : null;
+          if (res.status === 429 && body?.code === RUN_IN_PROGRESS_CODE) busyRefusal = true;
+          if (res.status === 413 && /too long/i.test(serverError ?? "")) tooLong = true;
           // A 5xx is a transient server-side snag worth one retry; 4xx (rate
           // limit, too-large, locked) is deliberate and must not be retried.
           // 503 (daily cap) + any quota signal flips the "paused" banner.
@@ -1090,10 +1045,12 @@ export const useStudio = create<StudioState>((set, get) => ({
           // No stream at all — a transport hiccup; one retry is reasonable.
           retryable = true;
           throw new Error(
-            "The studio didn't send anything back. Give it another try, or load a template to keep going.",
+            "The studio didn't send anything back. Give it another try.",
           );
         }
 
+        // The server answered and the stream is open: another real event.
+        think({ type: "opened" });
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -1122,56 +1079,65 @@ export const useStudio = create<StudioState>((set, get) => ({
                 break;
               case "op":
                 sawOps = true;
-                working = applyOp(working, event.op as FlowOp);
-                set((s) => ({
-                  flow: working,
-                  drawing: true,
-                  detail: detailForReaderMode(s.readerMode, true),
-                }));
+                // Demote provenance on the FIRST op, not at settle. Reshaping a
+                // loaded template is a stream of surgical update_node patches
+                // that can run for a minute, and for that whole minute the
+                // canvas was showing the operator's own party names underneath
+                // a badge reading "Grounded in operator & regulator sources".
+                // An edited template masquerading as audited is the worst
+                // failure this audience can hit, so the badge has to demote the
+                // moment the first name changes, not once the turn lands.
+                // withEditedSource is a no-op after the source has left "seed",
+                // and it touches `working` only — `preRunFlow` keeps the clean
+                // seed for the rollback path, so an aborted turn restores an
+                // honestly-audited canvas. The settle-time flip below stays as
+                // the backstop for a turn that ends without a fresh op event.
+                working = withEditedSource(applyOp(working, event.op as FlowOp));
+                set({ flow: working });
+                think({ type: "op", op: event.op as FlowOp });
                 break;
               case "flow":
                 sawOps = true;
                 sawTerminal = true;
-                working = event.flow;
-                // The terminal flow is the settled, normalized one — drawing
-                // ends here so Story snaps to its clean settled layout.
-                set((s) => ({
-                  flow: event.flow,
-                  drawing: false,
-                  detail: detailForReaderMode(s.readerMode),
-                }));
+                working = withEditedSource(event.flow);
+                set({ flow: working });
+                think({ type: "flow" });
                 break;
               case "view":
-                // AI-driven view control: change what the canvas shows (reader
-                // mode + story lens + legend focus + spatial layout) without
+                // AI-driven view control: change what the canvas shows (detail
+                // dial + story lens + legend focus + spatial layout) without
                 // redrawing the diagram. Each field is independent — omitted
                 // fields leave that piece untouched. lens picks WHICH story
                 // (money/message/exception); focus narrows to one fine colour
                 // type within it; viewMode switches the layout (map/lanes/timeline).
-                // Through setReaderMode, not a raw set: Story must run
-                // the same clean reset (lens/filter/viewMode) the button does.
-                if (event.mode) get().setReaderMode(event.mode);
-                {
-                  // Story hides the lens picker, colour key, and view toggle —
-                  // no lens/focus/viewMode may be planted there with no visible
-                  // control left to explain or undo it (the setReaderMode reset's
-                  // invariant). Two cases: (a) the event itself asked for
-                  // Story — drop the rest, Story IS the money story; (b) the
-                  // user sits at Story and the AI answers "show the messages"
-                  // etc. — climb to System first so the state stays visible.
-                  // Trivial values (lens all / focus all / viewMode map) never
-                  // force a climb.
-                  const wantsLens = !!event.lens && event.lens !== "all";
-                  const wantsFocus = event.focus !== undefined && event.focus !== "all";
-                  const wantsView =
-                    !!event.viewMode && event.viewMode !== "map" && VIEW_MODES.has(event.viewMode);
-                  const nonTrivial = wantsLens || wantsFocus || wantsView;
-                  if (event.mode === "story" && nonTrivial) break;
-                  if (nonTrivial && get().readerMode === "story") get().setReaderMode("system");
+                //
+                // Client-side altitude floor: on desktop, the first view event of
+                // a fresh generation may not open the new flow at "overview" —
+                // standard is the starting altitude (see smartDetail). The AI's
+                // lens/focus/viewMode choices still apply. A later view event in
+                // the same conversation (the user explicitly asked to simplify)
+                // applies verbatim, as does everything on mobile (where overview
+                // is the lean default that fits the screen).
+                // Every view field is validated against the same allow-list the
+                // UI uses (VIEW_MODES / DETAIL_LEVELS / FLOW_LENSES / FOCUS_KEYS);
+                // an out-of-set value from a misbehaving provider leaves that
+                // piece of the current view untouched.
+                if (event.detail && DETAIL_LEVELS.has(event.detail)) {
+                  const suppressOverview =
+                    firstViewOfGenerate &&
+                    !isMobileNow() &&
+                    !explicitSimple &&
+                    event.detail === "overview";
+                  if (!suppressOverview) set({ detail: event.detail });
                 }
-                if (event.lens) set({ lens: event.lens });
+                firstViewOfGenerate = false;
+                if (event.lens && FLOW_LENSES.has(event.lens)) set(layerState(event.lens as FlowLens));
                 if (event.focus !== undefined) {
-                  set({ edgeFilter: event.focus === "all" ? null : event.focus });
+                  // null / "all" clear the legend focus; a known bucket key sets
+                  // it; anything else is ignored (an unknown key would dim/hide
+                  // every leg — never let a stream do that).
+                  if (event.focus === null || event.focus === "all") set({ edgeFilter: null });
+                  else if (FOCUS_KEYS.has(event.focus)) set({ edgeFilter: event.focus });
                 }
                 // Validate against the same ViewMode union the UI uses; a bad
                 // value from a misbehaving provider leaves the current layout alone.
@@ -1182,13 +1148,29 @@ export const useStudio = create<StudioState>((set, get) => ({
               case "followups":
                 set({ followups: event.followups });
                 break;
+              case "reset":
+                // A different payment than the one on the canvas (QA round
+                // 3): build on an empty canvas. The old flow was pushed onto
+                // the undo history at run start, so Undo brings it back.
+                turnedNew = true;
+                firstViewOfGenerate = true;
+                working = emptyFlow(`flow-${nanoid(6)}`);
+                set({ flow: null, selected: null, edgeFilter: null, ...layerState(DEFAULT_LAYERS), arrivalFocus: null, walkStep: null, viewMode: "map" });
+                think({ type: "reset" });
+                break;
               case "status":
-                // The canvas overlay's statusMessage is owned by the funny-wait
-                // rotation; don't let generic server fillers ("Thinking…",
-                // "Drawing the flow…") fight it. The chat bubble still reflects the
-                // server's phase in its meta — useful for the brief, genuine phases
-                // (e.g. "Validating and repairing the flow…").
+                // Show the actual server phase in both waiting surfaces.
+                set({ statusMessage: event.message });
+                think({ type: "status", message: event.message });
                 patchAssistant((m) => ({ ...m, meta: event.message }));
+                break;
+              case "kb":
+                // Which knowledge-base notes the server loaded (static rail
+                // names). Only feeds the status line; nothing is stored.
+                think({ type: "kb", scoped: event.scoped, notes: event.notes });
+                break;
+              case "round":
+                think({ type: "round" });
                 break;
               case "done": {
                 const u = event.usage;
@@ -1196,9 +1178,14 @@ export const useStudio = create<StudioState>((set, get) => ({
                   ? ` · ${u.input + u.cacheRead + u.cacheWrite} in (${u.cacheRead} cached) / ${u.output} out`
                   : "";
                 set({ provider: event.provider });
+                // Model and token counts are owner QA detail, not product copy
+                // (beta 2026-09-24). Visitors see no footer at all; the admin
+                // debug view (?debug=1 + admin cookie) keeps the full line.
                 patchAssistant((m) => ({
                   ...m,
-                  meta: `${event.provider}${event.model ? ` · ${event.model}` : ""}${usageNote}`,
+                  meta: get().debug
+                    ? `${event.provider}${event.model ? ` · ${event.model}` : ""}${usageNote}`
+                    : undefined,
                 }));
                 break;
               }
@@ -1210,7 +1197,9 @@ export const useStudio = create<StudioState>((set, get) => ({
                 // signal means live generation is unavailable (paused, no retry).
                 const isPaused = looksPaused(null, event.message);
                 if (isPaused) pausedFailure = true;
-                else retryable = true;
+                // The server marks build failures it knows a re-run won't fix
+                // (ran out of time, broken flow) as retryable: false.
+                else retryable = event.retryable !== false;
                 // The server already maps raw provider JSON to calm copy via
                 // friendlyProviderError(). Preserve that specific reason here
                 // (daily app budget vs provider quota vs outage) instead of
@@ -1257,17 +1246,17 @@ export const useStudio = create<StudioState>((set, get) => ({
         else if (error instanceof TypeError) retryable = true;
         const message = aborted
           ? abortReason === "stalled"
-            ? `No response from the studio for ${Math.round(WATCHDOG_MS / 1000)} seconds, so it stopped. Try again, or load a template to keep going.`
+            ? `No response from the studio for ${Math.round(WATCHDOG_MS / 1000)} seconds, so it stopped. Try again.`
             : "Stopped."
           : error instanceof TypeError
             ? "Couldn't reach the studio. Check your connection and try again. Your work is saved."
             : error instanceof Error
               ? error.message
-              : "Something went wrong. Try again, or load a template to keep going.";
-        // A "skip to the audited version" jump aborts intentionally, not on an
-        // error — suppress the red bubble; the seed intro loaded afterward stands
-        // in its place.
-        if (!pendingVerifiedSkipId) {
+              : "Something went wrong. Try again.";
+        if (busyRefusal) {
+          // Calm, not an error: nothing broke, a run is still in flight.
+          patchAssistant((m) => ({ ...m, isError: false, meta: undefined, text: message }));
+        } else {
           patchAssistant((m) => ({
             ...m,
             isError: true,
@@ -1289,47 +1278,65 @@ export const useStudio = create<StudioState>((set, get) => ({
         // scope refusal (which completes as a non-failed prose turn). On the
         // retry, blank the error bubble + reset the canvas to the snapshot so the
         // second attempt starts clean and the glitch is never shown.
-        if (failed && retryable && !pausedFailure && !pendingVerifiedSkipId && attempts < MAX_ATTEMPTS) {
+        if (failed && retryable && !pausedFailure && attempts < MAX_ATTEMPTS) {
           patchAssistant((m) => ({ ...m, isError: false, text: "", meta: modeLabel }));
+          // The retry starts drawing from scratch: reset the narration's parties
+          // and legs, but keep the clock, the asides already used and the count.
+          set((s) => ({
+            statusMessage: null,
+            thinking: s.thinking
+              ? { ...startThinking(prompt, s.thinking.startedAt), linesShown: s.thinking.linesShown, usedLines: s.thinking.usedLines, drawing: s.thinking.drawing }
+              : null,
+          }));
           if (usesTools) set({ flow: snapshot });
           continue;
         }
         break;
       }
     } finally {
-      stopWaitRotation();
       // Live-paused banner: flip it on when generation is unavailable, and clear
       // it on any non-paused outcome (a later success, or a different failure)
       // so a transient cap doesn't strand the user in the degraded state.
-      set((s) => ({
-        paused: pausedFailure,
-        drawing: false,
-        detail: detailForReaderMode(s.readerMode),
-      }));
-      if (failed && usesTools && !pendingVerifiedSkipId) {
+      set({ paused: pausedFailure });
+      // Keep the user's words after a "too long" refusal: back into the composer.
+      if (tooLong) set({ composerPrefill: prompt });
+      if (failed && usesTools) {
         // Roll the canvas back to the pre-run flow — and say so. This must be
         // preRunFlow, not snapshot: on a failed generate, snapshot is null, so
         // restoring it blanked the canvas. Pop the history entry pushed at run
         // start (gated on the same non-null flow) so undo depth stays consistent.
-        // Skipped when the abort was a "skip to audited version" jump — the seed
-        // load below replaces the canvas anyway, so a restore + "restored" note
-        // would just flicker and confuse.
         set((s) => ({
           flow: preRunFlow,
           history: preRunFlow ? s.history.slice(0, -1) : s.history,
         }));
-        patchAssistant((m) => ({
-          ...m,
-          text: m.text + "\n\nThe canvas was restored to its previous state.",
-        }));
-      } else if (!failed && usesTools && !sawOps && !pendingVerifiedSkipId && preRunFlow && !get().flow) {
-        // A REFUSED (or clarifying, prose-only) generate turn: the run cleared
-        // the canvas up front but drew nothing and didn't fail, so without this
-        // the previous flow silently vanishes behind the refusal text. Quietly
-        // put it back and pop the history entry pushed at run start — the prose
-        // reply is the answer, no "restored" note needed.
+        // Only say so when there was a diagram AND the user saw it change. With
+        // no diagram (a first prompt refused as too long, or a busy refusal)
+        // the line was false comfort (beta 2026-09-24).
+        if (preRunFlow && sawOps && !busyRefusal) {
+          patchAssistant((m) => ({
+            ...m,
+            text: m.text + "\n\nWe put your diagram back the way it was.",
+          }));
+        } else if (!preRunFlow && sawOps && !busyRefusal) {
+          // A first diagram cut short part-way (a provider limit mid-build):
+          // the half-drawn canvas is cleared, and the chat says so rather than
+          // leaving the user to wonder where it went (2026-09-26 final review).
+          patchAssistant((m) =>
+            /unfinished (drawing|diagram)/i.test(m.text) ? m : { ...m, text: m.text + "\n\nWe took the unfinished diagram down." },
+          );
+        }
+      } else if (!failed && !sawOps && cap === "generate" && preRunFlow) {
+        // A generate that drew nothing (a scope refusal, or a prose-only
+        // answer) must not leave a blank canvas (beta 2 LOW): the canvas was
+        // cleared up front for the fresh draw, so put the previous diagram
+        // back and drop the history entry pushed at run start.
         set((s) => ({ flow: preRunFlow, history: s.history.slice(0, -1) }));
       } else if (!failed && sawOps) {
+        // A new diagram replaced the one on the canvas: say how to get the
+        // old one back (routed here by inferCapability, or by the model).
+        if (preRunFlow && (turnedNew || (cap === "generate" && capability === undefined))) {
+          patchAssistant((m) => ({ ...m, text: `${m.text.trimEnd()}\n\n${NEW_DIAGRAM_NOTE}` }));
+        }
         // Agent ops over an audited seed mean the canvas no longer matches
         // the template — drop the "seed" provenance so the exhibit footer
         // stops claiming operator-source grounding (see export/exhibit.ts).
@@ -1342,27 +1349,12 @@ export const useStudio = create<StudioState>((set, get) => ({
             },
           });
         }
-        // Best-of-both-worlds: a live draw whose prompt maps to an audited seed
-        // gets a one-tap "show the audited version" chip so the hand-verified
-        // flow stays reachable for comparison, without ever pre-empting the live
-        // generation. Prepend so it leads the follow-up row.
-        if (cap === "generate" && get().verifiedSeedId) {
-          set((s) => ({
-            followups: [
-              {
-                id: VERIFIED_FOLLOWUP_ID,
-                prompt: "Show the curated template",
-                rationale: "Compare with the fixed library template (instant, no AI)",
-              },
-              ...s.followups.filter((f) => f.id !== VERIFIED_FOLLOWUP_ID),
-            ],
-          }));
-        }
       }
       // A turn that changed the diagram invalidates any open editor panel —
       // its uncontrolled fields would silently re-commit pre-edit values.
       // Clear the live status either way — the turn is over.
-      set(sawOps ? { busy: false, selected: null, statusMessage: null } : { busy: false, statusMessage: null });
+      const thinkingLines = get().thinking?.linesShown ?? 0;
+      set(sawOps ? { busy: false, selected: null, statusMessage: null, thinking: null } : { busy: false, statusMessage: null, thinking: null });
       // outcome disambiguates the one signal a beta most needs: WHY a turn didn't
       // draw. `ok:false` alone conflated three very different drop-offs — a real
       // error, a cap/quota "paused", and a scope refusal (a tool-capable turn that
@@ -1374,52 +1366,31 @@ export const useStudio = create<StudioState>((set, get) => ({
         usedTools: usesTools,
         attempts,
         // Aborts get their own outcomes so the owner's error rate stays honest:
-        // "skipped" = the skip-to-audited jump (successful feature use, the seed
-        // loads right after), "stopped" = a deliberate user Stop, "stalled" =
-        // the silent-stream watchdog fired. None of these are the app erroring.
+        // "stopped" = a deliberate user Stop, "stalled" = the silent-stream
+        // watchdog fired. Neither is the app erroring.
         outcome: failed
-          ? pendingVerifiedSkipId
-            ? "skipped"
-            : abortKind === "user"
-              ? "stopped"
-              : abortKind === "stalled"
-                ? "stalled"
-                : pausedFailure
-                  ? "paused"
-                  : "error"
+          ? abortKind === "user"
+            ? "stopped"
+            : abortKind === "stalled"
+              ? "stalled"
+              : pausedFailure
+                ? "paused"
+                : "error"
           : usesTools && !sawOps
             ? "refused"
             : "success",
         retryable,
         ms_total: Date.now() - t0,
+        // Waiting asides shown during this turn (a count, content-free).
+        thinking_lines: thinkingLines,
       });
-      if (!failed && sawOps && cap === "generate") {
-        // Every newly completed diagram lands in the public Story view. The
-        // streamed build used standard density internally; completion settles
-        // it to overview and removes any transient AI-driven focus or layout.
-        set({
-          readerMode: "story",
-          detail: detailForReaderMode("story"),
-          viewMode: "map",
-          edgeFilter: null,
-          lens: "all",
-          arrivalFocus: null,
-          walkStep: null,
-        });
-        track("flow_completed", {
-          result_type: "ai_generated",
-          ok: true,
-          ms_total: Date.now() - t0,
-        });
-      }
-      // "Skip the wait" escape: the user aborted this live draw to jump to the
-      // audited version. The stream has fully settled and busy is now false, so
-      // loading the seed here can't race the cleanup above. showVerified() reads
-      // verifiedSeedId (still set) and replays the hand-verified flow instantly.
-      if (pendingVerifiedSkipId) {
-        const id = pendingVerifiedSkipId;
-        pendingVerifiedSkipId = null;
-        get().showVerified(id);
+      // Funnel: a live AI draw landed on the canvas, or a chat turn edited the
+      // diagram.
+      if (!failed && sawOps) {
+        const drawn = get().flow;
+        if (drawn && (cap === "generate" || cap === "edit")) set({ lastDrawn: { flowId: drawn.id, capability: cap } });
+        if (cap === "generate") trackDiagramRendered(get().flow, "ai", Date.now() - t0);
+        else if (cap === "edit") trackFirstEdit("chat");
       }
     }
   },

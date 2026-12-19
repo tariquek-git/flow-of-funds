@@ -3,30 +3,46 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
-import { initAnalytics, capturePageview, GA_MEASUREMENT_ID } from "@/lib/analytics";
-import { syncOptOutFromUrl, isOptedOut } from "@/lib/analytics-optout";
+import { initAnalytics, capturePageview, trackOutbound } from "@/lib/analytics";
+import { syncOptOutFromUrl } from "@/lib/analytics-optout";
+import { isTrackingExcluded, logSourceNote, syncInternalFromUrl, syncLandingSrcFromUrl } from "@/lib/analytics-context";
+import { outboundPlacement } from "@/lib/analytics-tags";
 
-// Initializes PostHog once on the client and records a pageview on every route
-// change. Google Analytics pageviews are handled by the <GoogleAnalytics />
-// component in the root layout. No-ops unless analytics env vars are set — and a
-// browser that opted out via ?notrack=1 is excluded from every sink.
+// Initializes Google Analytics once on the client and records a sanitized
+// pageview on every route change. GA no-ops unless its env var is set.
+// Localhost, *.vercel.app, automated browsers and ?notrack=1 send nothing.
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   useEffect(() => {
-    const optedOut = syncOptOutFromUrl();
-    // GA pageviews come from the <GoogleAnalytics /> component, not track(), so
-    // flip GA's documented kill switch for an opted-out browser.
-    if (optedOut && GA_MEASUREMENT_ID) {
-      (window as unknown as Record<string, boolean>)[`ga-disable-${GA_MEASUREMENT_ID}`] = true;
-    }
+    syncOptOutFromUrl();
+    // ?internal=1 marks this browser's events is_internal=true (still sent on
+    // production, but filterable). Synced before init so GA's config carries it.
+    syncInternalFromUrl();
+    // ?src=<slug> becomes landing_src and is removed from the address bar.
+    syncLandingSrcFromUrl();
+    logSourceNote();
     initAnalytics();
   }, []);
 
   useEffect(() => {
-    if (!pathname || isOptedOut()) return;
+    if (!pathname || isTrackingExcluded()) return;
     capturePageview(window.location.href);
   }, [pathname]);
+
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const anchor = target.closest("a[href]");
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      const href = anchor.getAttribute("href");
+      if (!href) return;
+      trackOutbound(href, outboundPlacement(anchor));
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
 
   return <>{children}</>;
 }

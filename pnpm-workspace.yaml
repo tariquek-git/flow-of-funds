@@ -7,11 +7,31 @@ allowBuilds:
 # Force-patch transitive advisories (pnpm 11 reads overrides here, not from
 # package.json). esbuild <0.28.1 (GHSA-gv7w-rqvm-qjhr high, GHSA-g7r4-m6w7-qqqr
 # low) comes in via tsx; postcss <8.5.10 (GHSA-qx2v-qp2m-jg93 moderate) via
-# next's build toolchain — neither ships to the browser or runtime. dompurify
-# <=3.4.10 (GHSA-cmwh-pvxp-8882 moderate, ALLOWED_ATTR pollution via
-# setConfig()) comes in via posthog-js, which DOES run client-side — this one
-# patches real shipped browser code, not just a dev/build tool.
+# next's build toolchain; neither ships to the browser or runtime.
+# brace-expansion 5.x <5.0.12 (seven DoS advisories) comes in via eslint's
+# minimatch@10; the 1.x copy under minimatch@3 is outside the affected range.
+# browserslist <=4.28.7 and baseline-browser-mapping <2.11.0 come in via next
+# and babel. All are same-major bumps; build-time only.
+# 2026-10-31: dompurify <3.4.17 (critical/high/low, via jspdf, runs in the
+# browser for PDF export), sharp <0.35.5 (high, via next image), source-map-js
+# <1.2.2 (high, via postcss) and minimatch 11 <11.0.1 (moderate, via eslint).
+# 2026-12-06: cross-spawn <7.1.1 (critical/high, Windows command injection,
+# via eslint) and minimatch <=11.0.7 (moderate, via typescript-eslint's
+# minimatch@10, which has no patched 10.x). Both are lint-time only.
+# 2026-12-19: semver 6.x <6.3.2 and 7.x <7.8.6 (moderate ReDoS in range
+# parsing, GHSA-rfgr-cjwv-66j6) via next's sharp and babel and via
+# eslint-config-next. Only parses version ranges from installed packages.
 overrides:
   esbuild: '>=0.28.1'
   postcss: '>=8.5.10'
-  dompurify: '>=3.4.11'
+  brace-expansion@5: '^5.0.12'
+  browserslist: '~4.28.7'
+  baseline-browser-mapping: '^2.11.0'
+  dompurify: '>=3.4.17'
+  sharp: '^0.35.5'
+  source-map-js: '^1.2.2'
+  minimatch@11: '^11.0.8'
+  minimatch@10: '^11.0.8'
+  cross-spawn@7: '^7.1.2'
+  semver@6: '^6.3.2'
+  semver@7: '^7.8.6'

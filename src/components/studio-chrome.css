@@ -1,0 +1,1730 @@
+/*
+ * Studio chrome, look v2 (2026-09-26). Class names and values follow the
+ * owner-approved mockup (agent/claude/2026-09-26/fof-rebrand-mockup/
+ * studio-rebrand-v2.html); every colour, radius and shadow is a token from
+ * globals.css, so both themes come from the same rules:
+ *   light (default)  white top bar with a hairline, white floating chat card
+ *   dark (opt-in)    charcoal top bar, #1c1c24 floating chat card
+ *
+ *   .fs-app       grid rows: top bar, then the work area
+ *   .fs-work      grid columns: canvas + the floating chat card (inset 12px)
+ *                 or its collapsed rail
+ *   .fs-top       top bar
+ *   .fs-float     floating canvas toolbars (layers top-left, parties
+ *                 bottom-left, zoom bottom-right)
+ *   .fs-chat      the assistant card
+ *   .fs-rail      the collapsed assistant
+ * Phones (<768px): the chat becomes a bottom sheet with a peek state and the
+ * layer filter a full-width scrolling row with a fade cue.
+ */
+
+.fs-app {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font);
+}
+
+/* ───────────── Top bar ───────────── */
+.fs-top {
+  grid-row: 1;
+  position: relative;
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--topbar);
+  min-width: 0;
+  padding: 0 12px 0 16px;
+  background: var(--chrome-0);
+  color: var(--chrome-text);
+  border-bottom: 1px solid var(--chrome-line);
+}
+.fs-top :focus-visible,
+.fs-chat :focus-visible,
+.fs-rail :focus-visible {
+  outline: 2px solid var(--chrome-focus);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+.fs-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  color: var(--chrome-text);
+  text-decoration: none;
+  border-radius: var(--r-sm);
+}
+.fs-brand svg {
+  flex: none;
+}
+.fs-vsep {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin: 0 6px;
+  background: var(--chrome-line-2);
+}
+.fs-doc {
+  min-width: 0;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-size: 14.5px;
+  color: var(--chrome-text);
+  border-radius: var(--r-xs);
+  text-align: left;
+}
+button.fs-doc:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--chrome-dim);
+  text-underline-offset: 4px;
+}
+input.fs-doc {
+  height: 32px;
+  width: 22rem;
+  max-width: 40vw;
+  padding: 0 8px;
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-line-2);
+  border-radius: var(--r-sm);
+  outline: none;
+}
+.fs-tbtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: var(--r-md);
+  color: var(--chrome-text-2);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.fs-tbtn:hover,
+.fs-tbtn[aria-expanded="true"],
+.fs-tbtn[aria-pressed="true"] {
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+}
+.fs-tbtn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.fs-tbtn.icon {
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+}
+.fs-grow {
+  flex: 1;
+  min-width: 0;
+}
+/* The top bar is a size container so it sheds width by what it holds, not by
+   the window: a tablet with the chat open has less room than its width says.
+   Order of giving way: button labels go icon-only, the theme toggle moves into
+   the menu, then the Fintech North half of the wordmark once a diagram is up.
+   Share and the menu never leave the bar. */
+.fs-top {
+  container: fs-top / inline-size;
+}
+.fs-menu-theme {
+  display: none;
+}
+@container fs-top (max-width: 1180px) {
+  .fs-tlabel,
+  .fs-rate-wrap[data-rating="bar"] .fs-rate-q {
+    display: none;
+  }
+  .fs-tbtn {
+    padding: 0 9px;
+  }
+  .fs-theme-bar {
+    display: none !important;
+  }
+  .fs-menu-theme {
+    display: block;
+  }
+}
+@container fs-top (max-width: 960px) {
+  .fs-top:has(button.fs-doc) .fn-wm-rule,
+  .fs-top:has(button.fs-doc) .fn-wm-b,
+  .fs-top:has(input.fs-doc) .fn-wm-rule,
+  .fs-top:has(input.fs-doc) .fn-wm-b {
+    display: none;
+  }
+  .fs-top .fs-vsep {
+    display: none;
+  }
+}
+.fs-share {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 15px;
+  border-radius: var(--r-md);
+  background: var(--red);
+  color: #fff;
+  font-weight: 600;
+  font-size: 13.5px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.15) inset, 0 2px 8px rgba(196, 30, 58, 0.28);
+}
+.fs-share:hover {
+  background: var(--red-hover);
+}
+/* Crimson is the one accent, so it only shows when Share can act. A faded
+   crimson read as a warning; the empty state is neutral instead. */
+.fs-share:disabled {
+  background: var(--chrome-2);
+  color: var(--chrome-mute);
+  box-shadow: none;
+  cursor: default;
+}
+.fs-kbd {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--chrome-line-2);
+  color: var(--chrome-mute);
+}
+
+/* Menus opened from the chrome sit on the themed surface. */
+.fs-menu {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 18rem;
+  max-height: calc(100dvh - 5rem);
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+}
+.fs-top .fs-menu :focus-visible,
+.fs-top .fs-surface :focus-visible,
+.fs-chat .fs-surface :focus-visible {
+  outline-color: var(--focus);
+}
+.fs-seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--track);
+  border-radius: 10px;
+}
+.fs-seg button {
+  flex: 1;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.fs-seg button:hover {
+  color: var(--ink);
+}
+.fs-seg button[aria-pressed="true"],
+.fs-seg button[aria-selected="true"] {
+  background: var(--seg-on);
+  color: var(--seg-on-ink);
+  font-weight: 600;
+  box-shadow: var(--seg-on-shadow);
+}
+
+/* ───────────── Work area: canvas + floating chat card ───────────── */
+.fs-work {
+  grid-row: 2;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--chat-w) + var(--gap));
+  grid-template-areas: "canvas chat";
+  min-height: 0;
+  background-color: var(--canvas);
+  /* The dot grid runs under the chat card's margin and the collapsed rail
+     too, like the mockup; the canvas column draws its own (pannable) grid. */
+  background-image: radial-gradient(circle at 1px 1px, var(--grid) 1px, transparent 1.4px);
+  background-size: 20px 20px;
+}
+.fs-app[data-dock="left"] .fs-work {
+  grid-template-columns: calc(var(--chat-w) + var(--gap)) minmax(0, 1fr);
+  grid-template-areas: "chat canvas";
+}
+.fs-app[data-chat="collapsed"] .fs-work {
+  grid-template-columns: minmax(0, 1fr) var(--rail-w);
+}
+.fs-app[data-dock="left"][data-chat="collapsed"] .fs-work {
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+}
+.fs-app[data-chat="none"] .fs-work {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "canvas";
+}
+.fs-canvas-col {
+  grid-area: canvas;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ───────────── Floating canvas toolbars ───────────── */
+.fs-float {
+  position: absolute;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-float);
+}
+.fs-tools {
+  top: 14px;
+  left: 16px;
+  max-width: calc(100% - 32px);
+}
+/* The layer toolbar and the hidden-steps cue share one row, top-left over the
+   canvas: the cue sits beside the toolbar and wraps under it on a narrow
+   canvas. The row itself never takes clicks; the canvas stays pannable. */
+.fs-tools-row {
+  position: absolute;
+  z-index: 25;
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  pointer-events: none;
+}
+.fs-tools-row > * {
+  pointer-events: auto;
+}
+.fs-tools-row .fs-tools {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  max-width: 100%;
+  min-width: 0;
+}
+/* "4 of 14 steps shown · Show all": quiet text, one link-weight action. */
+.fs-cue {
+  position: relative;
+  flex: none;
+  gap: 6px;
+  margin: 0;
+  padding: 3px 4px 3px 12px;
+  font-size: 12.5px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.fs-cue-dot {
+  color: var(--line-2);
+}
+.fs-cue button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--r-md);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+.fs-cue button:hover {
+  background: var(--track);
+  text-decoration-color: currentColor;
+}
+.fs-cue button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* One line under the view filter saying what each view means, then a
+   "How to read this" link to the help panel. Its own line; only the link
+   takes clicks, so the canvas under the text stays pannable. */
+.fs-hint {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1em;
+  margin: 0;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mute);
+}
+.fs-tools-row > .fs-hint {
+  pointer-events: none;
+}
+.fs-hint button {
+  pointer-events: auto;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: var(--r-md);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 3px;
+}
+.fs-hint button:hover {
+  text-decoration-color: currentColor;
+}
+.fs-hint button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+[data-exporting] .fs-cue,
+[data-exporting] .fs-hint {
+  display: none;
+}
+/* The layer filter: a segmented control, the selected segment white. */
+.fs-segctl {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--track);
+}
+.fs-segctl button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  color: var(--mute);
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.fs-segctl button:hover {
+  color: var(--ink);
+}
+.fs-segctl button[aria-pressed="true"] {
+  background: var(--seg-on);
+  color: var(--seg-on-ink);
+  font-weight: 600;
+  box-shadow: var(--seg-on-shadow);
+}
+/* Toggles beside the segmented control: Timing, More, Key. */
+.fs-tgl,
+.fs-fbtn {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  color: var(--mute);
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.fs-tgl:hover,
+.fs-fbtn:hover {
+  background: var(--track);
+  color: var(--ink);
+}
+.fs-tgl[aria-pressed="true"],
+.fs-tgl[aria-expanded="true"],
+.fs-fbtn[aria-pressed="true"],
+.fs-fbtn[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--track);
+  border-color: var(--line);
+}
+.fs-tgl[aria-pressed="true"] .fs-tt {
+  border-color: var(--ink-2);
+  color: var(--ink);
+}
+.fs-tgl .count,
+.fs-fbtn .count {
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  font-size: 10px;
+}
+.fs-fsep {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: var(--line);
+}
+.fs-sw {
+  flex: none;
+  width: 16px;
+  height: 0;
+}
+.fs-tt {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  font-size: 10px;
+  line-height: 1;
+  padding: 3px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  color: var(--mute);
+  white-space: nowrap;
+}
+
+/* PARTIES colour key, bottom-left of the canvas. */
+.fs-parties {
+  bottom: 14px;
+  left: 16px;
+  /* A narrow canvas wraps the key to a second row instead of clipping the
+     last role mid-word; the fit measures the strip's top either way. */
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 6px 12px;
+  max-width: calc(100% - 240px);
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.fs-parties .lh {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: var(--mute);
+}
+.fs-parties .li {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.fs-parties .dt {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--rt);
+  box-shadow: inset 0 0 0 1.5px var(--rc);
+}
+.fs-parties [data-role="central-bank"] .dt {
+  background: var(--rt);
+  box-shadow: none;
+}
+/* The zoom bar grows by its "Fit to screen" label while the diagram is
+   cropped; the strip gives it room so the two never overlap. */
+.fof-canvas-bg:has(.fof-controls-cropped) .fs-parties {
+  max-width: calc(100% - 330px);
+}
+[data-exporting] .fs-parties {
+  display: none;
+}
+
+/* Key popover: the line styles. */
+.fs-pop {
+  position: absolute;
+  z-index: 26;
+  top: 66px;
+  left: 16px;
+  width: 272px;
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-lg);
+}
+.fs-pop-h {
+  padding: 8px 8px 0;
+}
+.fs-pop-title {
+  padding: 12px 16px 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.fs-pop ul {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+}
+.fs-pop li > button,
+.fs-pop li > .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: left;
+}
+.fs-pop li > button:hover {
+  background: var(--track);
+  color: var(--ink);
+}
+.fs-pop li > button[aria-pressed="true"] {
+  color: var(--ink);
+}
+.fs-pop li > button.off {
+  color: var(--mute);
+}
+.fs-pop .lk {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 28px;
+}
+.fs-pop .aside {
+  margin-left: auto;
+  color: var(--mute);
+  font-size: 11.5px;
+}
+.fs-pop .sub {
+  padding: 6px 8px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+.fs-pop .foot {
+  padding: 8px 16px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--mute);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+/* More layers dropdown under the filter. */
+.fs-more-menu {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 10px);
+  left: 0;
+  width: 16rem;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-lg);
+}
+
+/* ───────────── Assistant card (floating, inset 12px) ─────────────
+   Shared pieces rendered inside it (markdown, the thinking line, the rating
+   thumbs, composer hints) read the chrome values through these aliases. */
+.fs-chat,
+.fs-rail {
+  --surface: var(--chrome-2);
+  --surface-2: var(--chrome-3);
+  --surface-hover: var(--chrome-2);
+  --line: var(--chrome-line);
+  --line-2: var(--chrome-line-2);
+  --ink: var(--chrome-text);
+  --ink-2: var(--chrome-text-2);
+  --mute: var(--chrome-mute);
+  --dim: var(--chrome-dim);
+  --focus: var(--chrome-focus);
+}
+.fs-chat {
+  grid-area: chat;
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  margin: var(--gap) var(--gap) var(--gap) 0;
+  background: var(--chrome-1);
+  color: var(--chrome-text);
+  border: 1px solid var(--chrome-line);
+  border-radius: var(--r-panel);
+  box-shadow: var(--chrome-shadow);
+  overflow: hidden;
+  font-size: 14px;
+}
+.fs-app[data-dock="left"] .fs-chat {
+  margin: var(--gap) 0 var(--gap) var(--gap);
+}
+.fs-chat-h {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 10px 12px 14px;
+  border-bottom: 1px solid var(--chrome-line);
+}
+.fs-av {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-line);
+}
+.fs-av.sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+.fs-chat-h .ttl {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.fs-chat-h .name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* A narrow panel (300px on a tablet) clips the badge rather than letting
+     it run under the header buttons. */
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.fs-chat-h .sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--chrome-mute);
+}
+/* The "Offline demo" badge needs the full panel width. On a narrow panel
+   (tablet) it drops, and the footer line still says "Offline demo". */
+.fs-chat {
+  container: fs-chat / inline-size;
+}
+@container fs-chat (max-width: 350px) {
+  .fs-chat-h .badge {
+    display: none;
+  }
+}
+.fs-chat-h .badge {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  font-weight: 400;
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--chrome-line-2);
+  color: var(--chrome-text-2);
+}
+.fs-cbtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-md);
+  color: var(--chrome-mute);
+}
+.fs-cbtn:hover {
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+}
+.fs-cbtn:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.fs-cbtn[aria-pressed="true"] {
+  color: var(--chrome-text);
+}
+.fs-app[data-dock="left"] .fs-flip-x {
+  transform: scaleX(-1);
+}
+.fs-chat-b {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 16px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--chrome-3) transparent;
+}
+.fs-msg-user {
+  display: flex;
+  justify-content: flex-end;
+}
+/* Contrasting bubbles: the visitor's words sit in a filled bubble, the
+   assistant's reply is plain text beside the constellation avatar. */
+.fs-bubble {
+  max-width: 86%;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--chrome-3);
+  color: var(--chrome-text);
+  border: 1px solid var(--chrome-line);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.fs-msg-ai {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
+}
+/* Phone peek only (see the media query below): a link to the whole reply. */
+.fs-peek-more {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--chrome-text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.fs-ai-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 3px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chrome-text);
+}
+.fs-ai {
+  font-size: 14px;
+  font-weight: 300;
+  line-height: 1.62;
+  color: var(--chrome-text-2);
+  overflow-wrap: anywhere;
+}
+:root:not([data-theme="dark"]) .fs-ai {
+  font-weight: 400;
+}
+.fs-ai strong,
+.fs-ai b {
+  font-weight: 600;
+  color: var(--chrome-text);
+}
+.fs-ai a {
+  color: var(--chrome-text);
+  text-decoration: underline;
+  text-decoration-color: var(--chrome-dim);
+  text-underline-offset: 3px;
+}
+.fs-ai code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--chrome-text);
+}
+.fs-ai.error {
+  color: var(--red-text);
+}
+/* "Drew N parties · M steps · View steps" card. */
+.fs-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 9px 10px 9px 9px;
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-line);
+  border-radius: 10px;
+  font-size: 13.5px;
+  color: var(--chrome-text-2);
+  text-align: left;
+}
+.fs-change .ct {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--chrome-1);
+  border: 1px solid var(--chrome-line);
+  color: var(--chrome-text);
+}
+.fs-change .txt {
+  min-width: 0;
+  flex: 1 1 auto;
+  /* "Drew 6 parties · 11 steps" stays on one line; on a narrow panel the
+     View steps link wraps under it instead of breaking the count. */
+  white-space: nowrap;
+}
+.fs-change .mono {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--chrome-mute);
+}
+.fs-change .lnk {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--chrome-text);
+  white-space: nowrap;
+}
+.fs-change .lnk:hover {
+  background: var(--chrome-3);
+}
+.fs-chat-f {
+  flex: none;
+  padding: 12px 14px;
+  border-top: 1px solid var(--chrome-line);
+}
+.fs-sugg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+/* Pill suggestion chips with a hover lift. */
+.fs-sugg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px 4px 10px;
+  border-radius: 999px;
+  background: var(--chrome-1);
+  border: 1px solid var(--chrome-line-2);
+  color: var(--chrome-text);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.fs-sugg button svg {
+  flex: none;
+  color: var(--chrome-mute);
+}
+.fs-sugg button:hover {
+  background: var(--chrome-2);
+  border-color: var(--chrome-dim);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+:root[data-theme="dark"] .fs-sugg button {
+  background: var(--chrome-2);
+}
+:root[data-theme="dark"] .fs-sugg button:hover {
+  background: var(--chrome-3);
+  border-color: rgba(245, 240, 235, 0.3);
+}
+/* The composer: a large box with a clear Send button. */
+.fs-composer {
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-line-2);
+  border-radius: 14px;
+  padding: 12px 10px 10px 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+:root[data-theme="dark"] .fs-composer {
+  box-shadow: inset 0 1px 0 rgba(245, 240, 235, 0.04), 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+.fs-composer:focus-within {
+  border-color: var(--chrome-text-2);
+  box-shadow: 0 0 0 3px rgba(17, 19, 24, 0.06);
+}
+:root[data-theme="dark"] .fs-composer:focus-within {
+  border-color: rgba(245, 240, 235, 0.34);
+  box-shadow: 0 0 0 3px rgba(245, 240, 235, 0.08);
+}
+.fs-composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  max-height: 180px;
+  resize: none;
+  border: 0;
+  background: none;
+  color: var(--chrome-text);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  field-sizing: content;
+}
+.fs-composer textarea::placeholder {
+  color: var(--chrome-hint);
+}
+.fs-composer textarea:focus-visible {
+  outline: none;
+}
+.fs-comp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.fs-comp-row .hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--chrome-hint);
+}
+.fs-send {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  margin-left: auto;
+  padding: 0 12px 0 14px;
+  border-radius: 10px;
+  background: var(--go-bg);
+  color: var(--go-text);
+  font-weight: 600;
+  font-size: 13px;
+  box-shadow: 0 1px 2px rgba(10, 10, 15, 0.18);
+}
+.fs-send:hover {
+  background: var(--go-bg-hover);
+}
+.fs-send:disabled {
+  opacity: 0.35;
+}
+.fs-send.stop {
+  background: var(--red);
+  color: #fff;
+}
+.fs-disc {
+  margin-top: 9px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--chrome-hint);
+  text-align: center;
+}
+.fs-disc a {
+  color: var(--chrome-text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fs-notice {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.fs-notice button {
+  margin-top: 6px;
+  color: var(--chrome-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fs-clear {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--red-soft);
+  font-size: 11.5px;
+  color: var(--red-text);
+}
+.fs-clear .yes {
+  padding: 2px 8px;
+  border-radius: var(--r-xs);
+  background: var(--red);
+  color: #fff;
+  font-weight: 600;
+}
+.fs-chat .fof-status {
+  color: var(--chrome-mute);
+}
+
+/* Collapsed: a small floating rail card. */
+.fs-rail {
+  grid-area: chat;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: start;
+  justify-self: end;
+  gap: 6px;
+  width: 52px;
+  margin: var(--gap) var(--gap) 0 0;
+  padding: 8px;
+  background: var(--chrome-1);
+  color: var(--chrome-text);
+  border: 1px solid var(--chrome-line);
+  border-radius: var(--r-panel);
+  box-shadow: var(--chrome-shadow);
+}
+.fs-app[data-dock="left"] .fs-rail {
+  justify-self: start;
+  margin: var(--gap) 0 0 var(--gap);
+}
+.fs-rail .open {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-line);
+}
+.fs-rail .open b {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  border: 2px solid var(--chrome-1);
+  background: var(--go-bg);
+  color: var(--go-text);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.fs-rail hr {
+  width: 24px;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--chrome-line-2);
+}
+.fs-rail .busy {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cobalt);
+}
+
+/* ───────────── Phone ───────────── */
+@media (max-width: 767.98px) {
+  .fs-top {
+    gap: 8px;
+    padding: 0 8px 0 12px;
+  }
+  .fs-top .d-only {
+    display: none !important;
+  }
+  .fs-brand svg {
+    width: 24px;
+    height: 24px;
+  }
+  .fs-doc {
+    flex: 1;
+    max-width: none;
+    font-size: 13.5px;
+  }
+  /* The wordmark gives way to the title on a phone once a diagram is up. */
+  .fs-top:has(button.fs-doc) .fs-wm-wide,
+  .fs-top:has(input.fs-doc) .fs-wm-wide {
+    display: none;
+  }
+  .fs-share {
+    height: 34px;
+    width: 40px;
+    padding: 0;
+    justify-content: center;
+  }
+  /* 44px tap targets in the phone top bar (2026-10-02 QA) without bigger
+     visuals: the home mark and the title grow to the bar's height; Share
+     and More get an invisible 44px hit layer (their 8px gap keeps the two
+     layers apart). */
+  .fs-brand {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+  /* Mark only (a diagram is up): the wider box reaches into the bar's
+     padding and the gap, so the mark and the title stay where they were. */
+  .fs-top:has(button.fs-doc) .fs-brand,
+  .fs-top:has(input.fs-doc) .fs-brand {
+    margin: 0 -6px 0 -10px;
+  }
+  button.fs-doc {
+    min-height: 44px;
+  }
+  .fs-share,
+  .fs-top .fs-tbtn.icon {
+    position: relative;
+  }
+  .fs-share::after,
+  .fs-top .fs-tbtn.icon::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+  .fs-share::after {
+    inset: -5px -2px;
+  }
+  .fs-work,
+  .fs-app[data-dock="left"] .fs-work,
+  .fs-app[data-chat="collapsed"] .fs-work {
+    display: block;
+    position: relative;
+    min-height: 0;
+    height: 100%;
+  }
+  .fs-canvas-col {
+    position: absolute;
+    inset: 0;
+  }
+  .fs-rail,
+  .fs-parties {
+    display: none !important;
+  }
+  /* Layer filter: one full-width row that scrolls sideways; the right edge
+     fades so the cut-off segments read as "more this way", never as clipped.
+     The segments are compact enough that on a 360-414px phone the next chip
+     (Timing) always starts inside the fade: at 390px the old padding ended the
+     segmented control just before the fade, so it faded only the empty gap and
+     the row read as clipped (QA 2026-09-27). */
+  .fs-tools {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    max-width: none;
+    padding: 4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+  }
+  .fs-tools-row {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+  }
+  .fs-tools-row .fs-tools {
+    flex: 1 1 100%;
+  }
+  .fs-cue button {
+    min-height: 36px;
+  }
+  /* The cue wraps under the toolbar on a phone: the transient pills ("Is
+     this right?", a focus note) move below it. */
+  .fof-canvas-bg:has([data-fof-cue]) .fs-transient {
+    top: 112px;
+  }
+  .fs-tools::-webkit-scrollbar {
+    display: none;
+  }
+  .fs-tools::after {
+    content: "";
+    flex: none;
+    width: 32px;
+  }
+  .fs-tools.at-end {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .fs-segctl button {
+    gap: 6px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .fs-pop {
+    display: none !important;
+  }
+  .fs-more-menu {
+    position: fixed;
+    top: calc(var(--topbar) + 56px);
+    left: 16px;
+    right: 16px;
+    width: auto;
+  }
+  .react-flow__controls.fof-zoom {
+    display: none;
+  }
+
+  /* Chat bottom sheet: peek (last reply, chips, prompt) or expanded. */
+  .fs-chat,
+  .fs-app[data-dock="left"] .fs-chat {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    margin: 0;
+    max-height: calc(100% - 44px);
+    border: 0;
+    border-top: 1px solid var(--chrome-line-2);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -10px 30px rgba(10, 10, 15, 0.14);
+  }
+  .fs-chat.expanded {
+    height: min(78dvh, calc(100% - 44px));
+  }
+  .fs-chat::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    width: 36px;
+    height: 4px;
+    margin-left: -18px;
+    border-radius: 2px;
+    background: var(--chrome-line-2);
+  }
+  .fs-chat-h {
+    padding: 18px 10px 8px 14px;
+    border-bottom: 0;
+  }
+  .fs-chat-h .dock-ctl {
+    display: none;
+  }
+  .fs-chat.peek .fs-chat-b {
+    flex: none;
+    max-height: 96px;
+    padding: 0 16px 8px;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .fs-chat.peek .fs-chat-b > :not(.last) {
+    display: none;
+  }
+  .fs-chat.peek .fs-chat-b .fs-ai-meta,
+  .fs-chat.peek .fs-chat-b .fs-change {
+    display: none;
+  }
+  /* The peek shows the END of the reply: the closing check-in question is the
+     part that asks something of the reader, so keep the last block and clamp
+     it from its top. The "Read the whole reply" link covers what is above. */
+  .fs-chat.peek .fs-chat-b .fs-ai {
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+  .fs-chat.peek .fs-chat-b .fs-ai > :not(:last-child) {
+    display: none;
+  }
+  .fs-chat.peek .fs-chat-b .fs-ai > :last-child {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: 0;
+  }
+  .fs-chat.peek .fs-chat-b .last .fs-peek-more {
+    display: inline-flex;
+  }
+  /* The peek is a resting bar, so the map keeps most of the screen
+     (2026-12-07, v1 path step 3: the sheet covered about 40% of a 390 phone).
+     It keeps the title row, two lines of the reply's end and the composer.
+     The follow-up chips and "Is this right?" wait in the expanded thread
+     (and the rating also sits after the Steps list), so both are still asked
+     after the answer has been read. FlowCanvas fits to the sheet's real top
+     ([data-fof-dock]), so the diagram grows into the space freed here. */
+  .fs-chat.peek .fs-chat-b {
+    max-height: 72px;
+  }
+  .fs-chat.peek .fs-chat-b .fs-ai > :last-child {
+    -webkit-line-clamp: 2;
+  }
+  .fs-chat.peek .fs-sugg,
+  .fs-chat.peek .fs-rate-wrap[data-rating="chat"] {
+    display: none;
+  }
+  .fs-chat-f {
+    border-top: 0;
+    padding: 4px 14px calc(12px + env(safe-area-inset-bottom));
+  }
+  .fs-sugg {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 -14px 10px;
+    padding: 2px 14px;
+  }
+  .fs-sugg::-webkit-scrollbar {
+    display: none;
+  }
+  .fs-sugg button {
+    flex: none;
+    min-height: 40px;
+    white-space: nowrap;
+  }
+  .fs-chat.peek .fs-composer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 12px;
+  }
+  .fs-chat.peek .fs-composer textarea {
+    min-height: 24px;
+    max-height: 72px;
+    font-size: 16px;
+  }
+  .fs-chat.peek .fs-comp-row {
+    margin: 0;
+  }
+  .fs-comp-row .hint,
+  .fs-chat.peek .fs-disc {
+    display: none;
+  }
+  .fs-composer textarea {
+    font-size: 16px;
+  }
+  .fs-send {
+    width: 44px;
+    height: 40px;
+    padding: 0;
+  }
+  .fs-send .lbl {
+    display: none;
+  }
+}
+
+/* ───────── "Is this right?" beside the diagram title (FlowRating) ─────────
+   Desktop: a quiet pill in the top bar after the title and its tag; the
+   thumbs-down note drops below it. Phone: the same pill is a row in the chat
+   sheet's header (or sits above the Steps list), with the note under it,
+   never over the map. */
+.fs-rate-wrap {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.fs-rate {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 3px 0 11px;
+  border: 1px solid var(--chrome-line-2);
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--chrome-text-2);
+}
+.fs-rate-q {
+  margin-right: 4px;
+  font-weight: 500;
+}
+.fs-rate-btn,
+.fs-rate-x {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  color: var(--chrome-mute);
+  transition: background-color 0.12s, color 0.12s;
+}
+.fs-rate-x {
+  width: 24px;
+  height: 24px;
+  color: var(--chrome-dim);
+}
+.fs-rate-btn:hover:not(:disabled),
+.fs-rate-x:hover {
+  background: var(--chrome-2);
+  color: var(--chrome-text);
+}
+.fs-rate-btn:disabled {
+  opacity: 0.45;
+}
+.fs-rate-btn[aria-pressed="true"] {
+  opacity: 1;
+  background: var(--chrome-3);
+  color: var(--chrome-text);
+}
+.fs-rate-link {
+  margin: 0 2px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--chrome-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fs-rate-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 320px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--chrome-shadow);
+  color: var(--ink);
+  white-space: normal;
+}
+.fs-rate-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.fs-rate-opt {
+  margin-left: 4px;
+  font-weight: 400;
+  color: var(--mute);
+}
+.fs-rate-input {
+  height: 34px;
+  width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--ink);
+  outline: none;
+}
+.fs-rate-input:focus {
+  border-color: var(--focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 20%, transparent);
+}
+.fs-rate-input + .fs-rate-label {
+  margin-top: 4px;
+}
+.fs-rate-warn {
+  font-size: 11.5px;
+  color: var(--warn-text);
+}
+.fs-rate-fine {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--mute);
+}
+.fs-rate-fine a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.fs-rate-err {
+  font-size: 12px;
+  color: var(--red-text);
+}
+.fs-rate-err-solo {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 40;
+  width: max-content;
+  max-width: 280px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  white-space: normal;
+}
+.fs-rate-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 4px;
+}
+.fs-rate-skip,
+.fs-rate-send {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.fs-rate-skip {
+  color: var(--mute);
+}
+.fs-rate-skip:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+.fs-rate-send {
+  background: var(--go-bg);
+  color: var(--go-text);
+}
+.fs-rate-send:disabled {
+  opacity: 0.4;
+}
+/* Phone: a row in the chat sheet's header (under the title, so the map stays
+   clear), or the first thing in the Steps sheet. */
+.fs-rate-wrap[data-rating="chat"],
+.fs-rate-wrap[data-rating="sheet"] {
+  pointer-events: auto;
+  align-items: stretch;
+  max-width: none;
+}
+.fs-rate-wrap[data-rating="sheet"] {
+  /* The sheet body has no padding; match the steps' 16px gutter so the pill
+     doesn't run into the sheet's rounded corners. Sits after the steps. */
+  margin: 12px 16px 16px;
+}
+.fs-rate-wrap[data-rating="chat"] .fs-rate,
+.fs-rate-wrap[data-rating="sheet"] .fs-rate {
+  height: 40px;
+  justify-content: flex-start;
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.fs-rate-wrap[data-rating="chat"] .fs-rate-btn,
+.fs-rate-wrap[data-rating="sheet"] .fs-rate-btn {
+  width: 36px;
+  height: 36px;
+}
+.fs-rate-wrap[data-rating="chat"] .fs-rate-x,
+.fs-rate-wrap[data-rating="sheet"] .fs-rate-x {
+  width: 34px;
+  height: 34px;
+  margin-left: auto;
+}
+.fs-rate-wrap[data-rating="chat"] .fs-rate-panel,
+.fs-rate-wrap[data-rating="sheet"] .fs-rate-panel {
+  position: static;
+  width: auto;
+  margin-top: 6px;
+}
+.fs-rate-wrap[data-rating="chat"] .fs-rate-input,
+.fs-rate-wrap[data-rating="sheet"] .fs-rate-input {
+  height: 40px;
+  font-size: 16px; /* no zoom-on-focus in iOS Safari */
+}
+.fs-rate-wrap[data-rating="chat"] .fs-rate-skip,
+.fs-rate-wrap[data-rating="chat"] .fs-rate-send,
+.fs-rate-wrap[data-rating="sheet"] .fs-rate-skip,
+.fs-rate-wrap[data-rating="sheet"] .fs-rate-send {
+  height: 40px;
+}
+/* In the chat header it takes a row of its own, wrapping under the avatar,
+   title and buttons, so the title is never squeezed at 320px. The title
+   takes the first row's spare width (basis 0), so it truncates as before
+   instead of wrapping onto a line of its own. */
+.fs-chat-h:has(> .fs-rate-wrap[data-rating="chat"]) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.fs-chat-h:has(> .fs-rate-wrap[data-rating="chat"]) > .ttl {
+  flex: 1 1 0;
+}
+.fs-chat-h:has(> .fs-rate-wrap[data-rating="chat"]) > .fs-grow {
+  flex: none;
+}
+/* Under the reply, above the composer: inset to the chat's gutters. */
+.fs-chat > .fs-rate-wrap[data-rating="chat"] {
+  flex: none;
+  margin: 6px 14px 4px;
+}
+
+/* ───────────── Print colophon ───────────── */
+/* Hidden on screen. In print it takes a third grid row under the work area,
+   so the byline, contact, link back and provenance stamp sit below the
+   diagram, never over it (owner requirement 2026-10-01; Studio.tsx
+   PrintColophon, text from lib/colophon). */
+.fs-print-colophon {
+  display: none;
+}
+@media print {
+  .fs-app {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .fs-print-colophon {
+    display: block;
+    grid-row: 3;
+    padding: 0 16px 8px;
+    background: var(--surface);
+  }
+}
+
+/* Touch hit areas. Small studio controls keep their look but get a 44px tall
+   (and, where nothing sits beside them, 44px wide) invisible hit area on touch
+   screens. Header icons and Share are handled in the phone block above. The
+   view filter only grows vertically, so neighbouring chips never overlap. */
+@media (pointer: coarse) {
+  .fs-segctl button,
+  .fs-hint button,
+  .fs-cue button,
+  .fs-peek-more,
+  .fs-rate-btn,
+  .fs-rate-x {
+    position: relative;
+  }
+  .fs-segctl button::after,
+  .fs-hint button::after,
+  .fs-cue button::after,
+  .fs-peek-more::after,
+  .fs-rate-btn::after,
+  .fs-rate-x::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+  .fs-segctl button::after {
+    width: 100%;
+  }
+}
+
+/* Phone: the one-line glossary under the view filter repeats what the filter's
+   own line samples show and costs the map two lines. Keep "How to read this". */
+@media (max-width: 767.98px) {
+  .fs-hint > span:first-child {
+    display: none;
+  }
+}

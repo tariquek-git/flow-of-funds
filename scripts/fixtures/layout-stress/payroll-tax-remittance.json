@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0",
+  "id": "stress-payroll-tax-remittance",
+  "metadata": {
+    "title": "US payroll with tax remittance",
+    "description": "Synthetic AI-style flow for layout stress tests: an employer funds a payroll provider, net pay goes to employees by ACH, and withheld federal taxes are remitted to the IRS through EFTPS, with a state agency and a benefits carrier as extra parties.",
+    "jurisdiction": ["US"],
+    "primaryRails": ["ACH", "EFTPS", "Fedwire"],
+    "currencies": ["USD"],
+    "createdAt": "2026-09-25T00:00:00.000Z",
+    "updatedAt": "2026-09-25T00:00:00.000Z",
+    "source": "ai-generated"
+  },
+  "nodes": [
+    { "id": "employer", "type": "endpoint", "label": "Employer" },
+    { "id": "provider", "type": "intermediary", "subtype": "payroll provider", "label": "Payroll provider (PEO)" },
+    { "id": "trust", "type": "treasury", "subtype": "trust account", "label": "Payroll provider's tax trust account" },
+    { "id": "odfi", "type": "institution", "subtype": "ODFI", "label": "Provider's bank (ODFI)" },
+    { "id": "fedach", "type": "intermediary", "subtype": "ACH operator", "label": "FedACH (ACH operator)" },
+    { "id": "rdfi", "type": "institution", "subtype": "RDFI", "label": "Employee's bank (RDFI)" },
+    { "id": "employee", "type": "endpoint", "label": "Employee" },
+    { "id": "eftps", "type": "intermediary", "subtype": "tax payment system", "label": "EFTPS (Treasury tax payment system)" },
+    { "id": "irs", "type": "endpoint", "subtype": "tax authority", "label": "IRS (US Treasury account at the Fed)" },
+    { "id": "state", "type": "endpoint", "subtype": "tax authority", "label": "State tax agency" }
+  ],
+  "edges": [
+    { "id": "p1", "source": "employer", "target": "provider", "type": "notification", "rail": "Portal", "currency": "USD", "direction": "unidirectional", "ordinal": 1, "label": "Submits payroll run: hours, gross pay, deductions, W-4 elections", "timing": "2 business days before pay date" },
+    { "id": "p2", "source": "provider", "target": "employer", "type": "notification", "rail": "Portal", "currency": "USD", "direction": "unidirectional", "ordinal": 2, "label": "Payroll register and funding amount for approval", "timing": "Same day" },
+    { "id": "p3", "source": "employer", "target": "odfi", "type": "funding", "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 3, "label": "ACH debit pulls gross payroll plus employer taxes from employer account", "timing": "Next-day ACH" },
+    { "id": "p4", "source": "odfi", "target": "trust", "type": "funding", "rail": "Book transfer", "currency": "USD", "direction": "unidirectional", "ordinal": 4, "label": "Withheld taxes and employer share parked in tax trust account", "timing": "On settlement of the debit" },
+    { "id": "p5", "source": "provider", "target": "odfi", "type": "clearing", "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 5, "label": "NACHA file of PPD credits for net pay", "messageStandard": "NACHA PPD", "timing": "Before the FedACH deadline" },
+    { "id": "p6", "source": "odfi", "target": "fedach", "type": "clearing", "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 6, "label": "ACH credit entries submitted to operator", "timing": "Batch windows" },
+    { "id": "p7", "source": "fedach", "target": "rdfi", "type": "clearing", "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 7, "label": "Entries delivered to employee banks", "timing": "Batch windows" },
+    { "id": "p8", "source": "odfi", "target": "rdfi", "type": "settlement", "rail": "FedACH", "currency": "USD", "direction": "unidirectional", "ordinal": 8, "label": "Interbank settlement in Fed master accounts", "timing": "Settlement date, 8:30 am ET" },
+    { "id": "p9", "source": "rdfi", "target": "employee", "type": "funding", "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 9, "label": "Net pay available to employee on pay date", "timing": "By 9 am local time on pay date" },
+    { "id": "p10", "source": "trust", "target": "eftps", "type": "transfer", "rail": "EFTPS", "currency": "USD", "direction": "unidirectional", "ordinal": 10, "label": "Federal deposit: income tax withheld, Social Security and Medicare (Form 941 liabilities)", "timing": "Semiweekly or monthly deposit schedule" },
+    { "id": "p11", "source": "eftps", "target": "irs", "type": "settlement", "rail": "Fedwire", "currency": "USD", "direction": "unidirectional", "ordinal": 11, "label": "Tax deposit credited to Treasury General Account", "timing": "Settlement date" },
+    { "id": "p12", "source": "trust", "target": "state", "type": "transfer", "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 12, "label": "State income tax withholding and unemployment insurance remitted", "timing": "Per state schedule" },
+    { "id": "p13", "source": "provider", "target": "irs", "type": "reconciliation", "rail": "e-file", "currency": "USD", "direction": "unidirectional", "ordinal": 13, "label": "Quarterly Form 941 and annual W-2 filings reconcile deposits", "timing": "Quarterly and year end" },
+    { "id": "p14", "source": "provider", "target": "employee", "type": "notification", "rail": "Portal", "currency": "USD", "direction": "unidirectional", "ordinal": 14, "label": "Pay stub with gross-to-net breakdown", "timing": "Pay date" }
+  ]
+}

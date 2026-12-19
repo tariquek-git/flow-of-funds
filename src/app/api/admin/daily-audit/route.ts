@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminSecret, isAdmin } from "@/lib/admin";
-import { fofRpc } from "@/lib/supabase";
+import { adminApiGuard, adminSecret } from "@/lib/admin";
+import { fofRpc } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -15,10 +15,9 @@ type AuditRow = { id: string; created_at: string; payload: Record<string, unknow
  * RPC/store isn't ready yet — the cron job may simply not have run yet on a
  * fresh deploy.
  */
-export async function GET(): Promise<NextResponse> {
-  if (!(await isAdmin())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+export async function GET(req: Request): Promise<NextResponse> {
+  const denied = await adminApiGuard(req);
+  if (denied) return denied;
 
   const rows = await fofRpc<AuditRow[]>("fof_admin_daily_audits", {
     p_secret: adminSecret(),

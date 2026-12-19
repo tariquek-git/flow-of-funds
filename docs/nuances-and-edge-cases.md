@@ -73,8 +73,15 @@ exactly what a sharp bank/compliance reviewer flags.
    edges** (`source === target`) render poorly — model settlement as a leg between two
    parties, not a loop on the settlement node; background-tab timer throttling makes the
    35 ms-per-op seed replay crawl in headless QA (looks like a hang, isn't one).
-10. **OpenRouter breaks Anthropic prompt caching** (the ~90% input-discount on the cached KB
-    — the app's main cost lever). Go direct per provider for the heavy tier.
+10. ~~**OpenRouter breaks Anthropic prompt caching.**~~ **Retired 2026-10-01: not true.**
+    Caching was verified working through OpenRouter at 64–81% cached input (the system
+    message carries `cache_control` breakpoints for Anthropic hosts; OpenAI caches
+    automatically). No need to go direct per provider.
 11. **Provenance footer is keyed off `metadata.source`:** seed = "grounded in operator
     sources" stamp; ai-generated / user-edited = "verify before client use". Manual canvas
     edits flip `seed → user-edited` so a hand-altered template stops claiming grounding.
+12. **`ops.ts:26-28` strips `metadata` from node AND edge payloads.** The op protocol's
+    `NodePayload`/`EdgePayload` omit `metadata`, so anything an agent authors there
+    silently vanishes on the generation/edit path. Agent-authored structured data must be
+    a **first-class optional schema field** on `NodeSchema`/`EdgeSchema` (the way
+    `node.custody` is), never smuggled through `metadata`.

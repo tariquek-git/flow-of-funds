@@ -1,14 +1,16 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
-import { fofRpc, supabaseEnabled } from "@/lib/supabase";
+import { dbEnabled, fofRpc } from "@/lib/db";
+import { ipRateKey, looksLikeIp } from "@/lib/ipkey";
 
 /**
  * Rate limiting for the public API surface (unlock brute-force + agent spend).
  *
  * Three-tier by design so it protects from day one with zero infra, in priority
  * order — each tier is correct across all serverless instances down to the last:
- *  - DISTRIBUTED (Supabase): if SUPABASE_URL + an anon/publishable key are set,
- *    use an atomic fixed-window counter in Postgres via the `fof_rate_hit` RPC.
+ *  - DISTRIBUTED (Postgres): if DATABASE_URL (Neon) is set, use an atomic
+ *    fixed-window counter in Postgres via the `fof_rate_hit` function
+ *    (src/lib/db.ts).
  *    Shared across every instance; the preferred global limiter.
  *  - DISTRIBUTED (Upstash/Vercel-KV): else if those REST env vars are present,
  *    use a sliding window in Redis — also correct across instances.
@@ -64,17 +66,17 @@ function distributedLimiter(bucket: string, limit: number, windowSec: number): R
 type RateHitRow = { allowed: boolean; remaining: number; reset_at: number };
 
 /**
- * Distributed fixed-window limit via the Supabase `fof_rate_hit` RPC. Returns
- * `null` when Supabase isn't configured or the call fails, so callers fall
+ * Distributed fixed-window limit via the Postgres `fof_rate_hit` function. Returns
+ * `null` when no database is configured or the call fails, so callers fall
  * through to the next tier. Preserves the same limit/window semantics as the
  * other tiers — one token per call, keyed by `bucket:id`.
  */
-async function supabaseLimit(
+async function dbLimit(
   key: string,
   limit: number,
   windowSec: number,
 ): Promise<RateResult | null> {
-  if (!supabaseEnabled()) return null;
+  if (!dbEnabled()) return null;
   const rows = await fofRpc<RateHitRow[]>("fof_rate_hit", {
     p_key: key,
     p_limit: limit,
@@ -116,19 +118,25 @@ function memoryLimit(key: string, limit: number, windowSec: number): RateResult 
 }
 
 /**
- * Consume one token for `id` (typically a client IP) in `bucket`.
+ * Consume one token for `id` in `bucket`. `id` should already be an
+ * ipRateKey() hash (or a non-IP identity such as `bridge:<user>`).
  * Returns `{ ok: false, retryAfterSec }` when the window is exhausted.
+ *
+ * Privacy guarantee: a raw IP (or the "unknown" placeholder) passed by any
+ * caller is hashed here with ipRateKey before it reaches Postgres, Upstash or
+ * memory, so no rate-limit record ever stores an IP address.
  */
 export async function rateLimit(
   bucket: string,
-  id: string,
+  rawId: string,
   limit: number,
   windowSec: number,
 ): Promise<RateResult> {
+  const id = looksLikeIp(rawId) || rawId === "unknown" ? ipRateKey(rawId) : rawId;
   const key = `${bucket}:${id}`;
 
-  // Tier 1: Supabase distributed counter (preferred global limiter).
-  const sb = await supabaseLimit(key, limit, windowSec);
+  // Tier 1: Postgres distributed counter (preferred global limiter).
+  const sb = await dbLimit(key, limit, windowSec);
   if (sb) return sb;
 
   // Tier 2: Upstash/Vercel-KV sliding window.
@@ -149,6 +157,33 @@ export async function rateLimit(
 
   // Tier 3: per-instance in-memory fixed window.
   return memoryLimit(key, limit, windowSec);
+}
+
+/**
+ * Give back the token one earlier rateLimit(bucket, rawId, ...) call consumed,
+ * e.g. when the request then failed because live generation is paused, so a
+ * paused attempt never uses up the visitor's daily quota. Best-effort, never
+ * throws, never below zero, and never touches an expired window. Mirrors
+ * rateLimit's tiers: Postgres (fof_rate_refund, db/migrations/0006; a no-op
+ * until that is applied), Upstash (a negative-rate call) and in-memory.
+ */
+export async function refundRateLimit(bucket: string, rawId: string): Promise<void> {
+  const id = looksLikeIp(rawId) || rawId === "unknown" ? ipRateKey(rawId) : rawId;
+  const key = `${bucket}:${id}`;
+  if (dbEnabled() && (await fofRpc<boolean>("fof_rate_refund", { p_key: key })) !== null) return;
+  if (redis) {
+    const rl = [...limiters.entries()].find(([k]) => k.startsWith(`${bucket}:`))?.[1];
+    if (rl) {
+      try {
+        await rl.limit(id, { rate: -1 });
+        return;
+      } catch {
+        // fall through to the in-memory tier, like rateLimit()
+      }
+    }
+  }
+  const b = mem.get(key);
+  if (b && b.resetAt > Date.now() && b.count > 0) b.count -= 1;
 }
 
 /**
@@ -188,3 +223,9 @@ export function clientIp(req: Request): string {
   }
   return "unknown";
 }
+
+/**
+ * Rate-limit identity for an IP: a one-way HMAC of its IPv4 /32 or IPv6 /64
+ * (see src/lib/ipkey.ts). Re-exported here so existing imports keep working.
+ */
+export { ipRateKey } from "@/lib/ipkey";

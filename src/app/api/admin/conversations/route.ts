@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminSecret, isAdmin } from "@/lib/admin";
-import { fofRpc, supabaseEnabled } from "@/lib/supabase";
+import { adminApiGuard, adminSecret } from "@/lib/admin";
+import { dbEnabled, fofRpc } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -25,9 +25,8 @@ type ConversationRow = {
  * report a calm `{ conversations: [], pending: true }` instead of erroring.
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  if (!(await isAdmin())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = await adminApiGuard(req);
+  if (denied) return denied;
 
   // Clamp pagination — limit 1..200 (default 50), offset >= 0.
   const sp = req.nextUrl.searchParams;
@@ -50,7 +49,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   // No store wired up at all → pending (not an error). The UI shows the calm
   // "connecting to the store" empty state.
-  if (!supabaseEnabled()) {
+  if (!dbEnabled()) {
     return NextResponse.json({ conversations: [], pending: true, limit, offset });
   }
 

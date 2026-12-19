@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { GATE_COOKIE, constantTimeEqual, gateToken } from "@/lib/gate";
 import { clientIp, rateLimit } from "@/lib/ratelimit";
+import { readJsonCapped } from "@/lib/sameOrigin";
 
 export const runtime = "nodejs";
 
@@ -23,20 +24,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  let password = "";
-  try {
-    const body = (await req.json()) as { password?: unknown };
-    // Trim the entered passphrase too — a copy-paste often picks up a stray
-    // leading/trailing space; with both sides trimmed, the right value matches.
-    password = typeof body.password === "string" ? body.password.trim() : "";
-  } catch {
-    // fall through to the failure path
-  }
+  // A password is a short string: cap the body so a large one is never buffered
+  // or parsed. Anything unreadable falls through to the failure path.
+  const parsed = await readJsonCapped(req, 4 * 1024);
+  const body = parsed.ok && parsed.body && typeof parsed.body === "object" ? (parsed.body as { password?: unknown }) : {};
+  // Trim the entered passphrase too — a copy-paste often picks up a stray
+  // leading/trailing space; with both sides trimmed, the right value matches.
+  const password = typeof body.password === "string" ? body.password.trim() : "";
 
   // Compare HMACs, not the raw passphrase: both operands are then fixed-length
   // hex, so the compare never runs over the secret directly or leaks its length.
   if (!password || !constantTimeEqual(await gateToken(password), await gateToken(secret))) {
-    await sleep(400); // flat-rate brute-force tax (see DEPLOY.md: use a high-entropy secret)
+    await sleep(400); // flat-rate brute-force tax (use a high-entropy secret; see docs/operations.md)
     return NextResponse.json({ ok: false, error: "Wrong passphrase" }, { status: 401 });
   }
 

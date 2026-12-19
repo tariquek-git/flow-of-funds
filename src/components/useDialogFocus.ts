@@ -8,8 +8,8 @@ import { useEffect, type RefObject } from "react";
  * element, else the dialog itself), and traps Tab / Shift+Tab inside it. On
  * close (or unmount) focus returns to the element that opened the dialog.
  *
- * Used by MobileSheet, WelcomeOverlay, the ChatDock mobile sheet, and the
- * TemplateLibrary modal so every aria-modal surface behaves the same for
+ * Used by MobileSheet, the ChatDock mobile sheet, and the
+ * My flows dialog so every aria-modal surface behaves the same for
  * keyboard and screen-reader users. Escape handling stays with each caller —
  * this hook only owns focus.
  */

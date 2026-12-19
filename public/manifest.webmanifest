@@ -1,13 +1,16 @@
 {
-  "name": "Flow of Funds — by Fintech North",
+  "name": "Flow of Funds, by Fintech North",
   "short_name": "Flow of Funds",
+  "description": "Describe a payment in plain English and get an editable flow-of-funds diagram.",
+  "start_url": "/",
+  "id": "/",
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
     { "src": "/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
-  "theme_color": "#C41E3A",
-  "background_color": "#F4F0E6",
+  "theme_color": "#FFFFFF",
+  "background_color": "#F4F5F7",
   "display": "standalone"
 }

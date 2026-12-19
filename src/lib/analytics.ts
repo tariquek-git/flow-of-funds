@@ -1,23 +1,24 @@
-import posthog from "posthog-js";
-import type { CaptureResult } from "posthog-js";
-import { isOptedOut } from "./analytics-optout";
+import { analyticsContext, isTrackingExcluded } from "./analytics-context";
+import {
+  analyticsPageLocation,
+  analyticsPageTitle,
+  redactUrl,
+  sanitizeEventProps,
+} from "./analytics-scrub";
+import { isPlacement, outboundDestination } from "./analytics-tags";
+import { forwardToVercel } from "./analytics-vercel-events";
 
-// Product-analytics bridge. PostHog and Google Analytics are both driven from
-// the same call sites (see `track` below + the AnalyticsProvider for pageviews).
-// Everything here is a no-op unless the matching NEXT_PUBLIC_* env vars are set,
-// so the integration is safe to ship before any keys are provisioned.
+// Product-analytics bridge. Google Analytics 4 (full measurement: analytics
+// storage granted, ads denied) plus Vercel Web Analytics, both driven from
+// here and AnalyticsProvider. Named events are also mirrored to our own store.
+// GA is a no-op unless NEXT_PUBLIC_GA_MEASUREMENT_ID is set.
 
-const POSTHOG_KEY =
-  process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN ?? process.env.NEXT_PUBLIC_POSTHOG_KEY;
-const POSTHOG_HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST ?? "https://us.i.posthog.com";
-export const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+export const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || undefined;
 
-export const posthogEnabled = Boolean(POSTHOG_KEY);
 export const gaEnabled = Boolean(GA_MEASUREMENT_ID);
-export const analyticsEnabled = posthogEnabled || gaEnabled;
 
-// Domain events worth a named capture. PostHog autocapture already records raw
-// clicks; these add the high-signal product moments. The list lives in the
+// Domain events worth a named capture: the high-signal product moments. The
+// list lives in the
 // dependency-free analytics-events module so the server /api/event allow-list can
 // share it (re-exported here for back-compat with existing import sites).
 import type { AnalyticsEvent } from "./analytics-events";
@@ -26,101 +27,90 @@ export type { AnalyticsEvent };
 
 type Props = Record<string, string | number | boolean | null | undefined>;
 
-let posthogReady = false;
+let gaReady = false;
 
 declare global {
   interface Window {
+    dataLayer?: unknown[];
     gtag?: (...args: unknown[]) => void;
   }
 }
 
-// Privacy scrubber applied to EVERY PostHog event before it leaves the browser.
-// PostHog Error Tracking is our single error pipeline (capture_exceptions below) —
-// there is no Sentry — so this is the one place exception content gets redacted.
-//   1. Strip query strings from any URL property: a handed-off payment scenario
-//      can ride in ?q= (the root-layout sanitizer already lifts it, but this is a
-//      hard guard so it can never reach analytics on ANY event).
-//   2. For $exception events, redact the human-readable message/value (which can
-//      embed prompt or flow fragments) while KEEPING the error type and stack
-//      shape (file / line / function) — enough to debug, nothing to leak.
-function scrubAnalyticsEvent(event: CaptureResult | null): CaptureResult | null {
-  if (!event) return event;
-  const p = event.properties;
-  if (p) {
-    for (const key of ["$current_url", "$referrer"] as const) {
-      const v = p[key];
-      if (typeof v === "string" && v.includes("?")) p[key] = v.split("?")[0];
-    }
-    if (event.event === "$exception") {
-      if (typeof p.$exception_message === "string") p.$exception_message = "[redacted]";
-      if (Array.isArray(p.$exception_list)) {
-        for (const ex of p.$exception_list) {
-          if (ex && typeof ex === "object" && typeof ex.value === "string") {
-            ex.value = "[redacted]"; // keep ex.type + ex.stacktrace frames
-          }
-        }
-      }
-    }
-  }
-  return event;
+// Google Analytics 4 with measurement cookies so returning visits and sessions
+// can be counted. The gtag.js file itself is loaded by the root layout
+// (next/script, afterInteractive) only when NEXT_PUBLIC_GA_MEASUREMENT_ID is
+// set; this queues commands on dataLayer, which gtag.js drains in order when
+// it arrives. Consent Mode v2 defaults are pushed FIRST: analytics_storage
+// granted, ad storage, ad user data and ad personalization denied. No Google
+// signals, no ad personalization. Enhanced measurement stays at the GA4
+// property default (this file does not turn it off). Automatic page_view is
+// off so page_location can be sanitized: pageviews are sent by
+// captureGaPageview with no query, no fragment and no share hash, and a
+// content-free page_title.
+function initGa() {
+  if (!gaEnabled || gaReady || isTrackingExcluded()) return;
+  window.dataLayer = window.dataLayer || [];
+  // gtag.js expects the Arguments object on dataLayer, not an array.
+  window.gtag = function gtag() {
+    // eslint-disable-next-line prefer-rest-params
+    window.dataLayer!.push(arguments);
+  };
+  window.gtag("consent", "default", {
+    analytics_storage: "granted",
+    ad_storage: "denied",
+    ad_user_data: "denied",
+    ad_personalization: "denied",
+  });
+  window.gtag("js", new Date());
+  window.gtag("config", GA_MEASUREMENT_ID, {
+    send_page_view: false,
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false,
+    page_location: analyticsPageLocation(window.location.href),
+    page_referrer: document.referrer ? redactUrl(document.referrer) : undefined,
+    page_title: analyticsPageTitle(window.location.pathname, document.title),
+    ...analyticsContext(),
+  });
+  gaReady = true;
 }
 
-export function initAnalytics() {
-  if (typeof window === "undefined" || !posthogEnabled || posthogReady) return;
-  // Opted-out browser: never init PostHog at all — no capture, no pageleave, no
-  // exception capture, and crucially no session replay.
-  if (isOptedOut()) return;
+function captureGaPageview(url: string) {
+  if (!gaReady || isTrackingExcluded() || typeof window.gtag !== "function") return;
+  const pageLocation = analyticsPageLocation(url);
+  if (!pageLocation) return;
+  const pageTitle = analyticsPageTitle(new URL(pageLocation).pathname, document.title);
+  // `set` so later events on this page carry the sanitized location too (gtag
+  // would otherwise read document.location, query string and all).
+  window.gtag("set", { page_location: pageLocation, page_title: pageTitle });
+  window.gtag("event", "page_view", { page_location: pageLocation, page_title: pageTitle });
+}
 
-  posthog.init(POSTHOG_KEY as string, {
-    api_host: POSTHOG_HOST,
-    defaults: "2026-01-30",
-    before_send: scrubAnalyticsEvent,
-    capture_pageview: false, // captured manually on route change (URL sanitized)
-    capture_pageleave: true,
-    // Privacy: users type sensitive payment scenarios here. Don't autocapture raw
-    // DOM interactions/text — we emit explicit, content-free domain events
-    // (agent_turn, seed_loaded, …) instead. Mask any input the SDK does read.
-    autocapture: false,
-    // Session replay is OFF. maskAllInputs only masks <input>/<textarea> — but a
-    // visitor's payment scenario is echoed back as plain DOM text (chat bubbles,
-    // diagram node labels), which replay WOULD film despite the mask. On a public
-    // 800-person share that contradicts the "nothing private" heads-up, so we
-    // don't record video at all. "How people use the tool" is still fully covered
-    // by the content-free domain events (agent_turn with outcome/latency,
-    // landing_view, funnel) plus the server-side conversation log. Re-enabling
-    // replay later would require maskTextSelector:'*' (mask ALL text), not just
-    // inputs.
-    disable_session_recording: true,
-    mask_all_element_attributes: true,
-    person_profiles: "identified_only",
-    // Feature flags remain available through the SDK.
-    // Error tracking: auto-capture unhandled exceptions + promise rejections as
-    // $exception events — basic error monitoring without a separate Sentry DSN.
-    // Exception payloads are scrubbed content-free (see before_send) and
-    // autocapture is OFF. (Session replay is OFF — see the block above.)
-    capture_exceptions: true,
-    // Privacy: the privacy page promises cookieless analytics. Keep PostHog's
-    // distinct id in memory only — no cookie, no localStorage — so each page load
-    // is an anonymous visit rather than a tracked browser.
-    persistence: "memory",
-  });
-  posthogReady = true;
+// Privacy scrubbers live in the dependency-free analytics-scrub module so the
+// check script can test them under Node. sanitizeEventProps runs in track()
+// before props reach any sink; analyticsPageLocation / redactUrl sanitize every
+// URL sent to GA. There is no third-party error reporter: runtime errors go to
+// the browser console and Vercel runtime logs (see app/error.tsx and
+// app/global-error.tsx), where no visitor content leaves our own stack.
+
+export function initAnalytics() {
+  if (typeof window === "undefined") return;
+  // Excluded browser: never init GA. The kill switch covers a script that
+  // loaded anyway (localhost, preview, webdriver, ?notrack=1).
+  if (isTrackingExcluded()) {
+    if (GA_MEASUREMENT_ID) {
+      (window as unknown as Record<string, boolean>)[`ga-disable-${GA_MEASUREMENT_ID}`] = true;
+    }
+    return;
+  }
+  initGa();
 }
 
 export function capturePageview(url?: string) {
-  if (!posthogReady || isOptedOut()) return;
+  if (isTrackingExcluded()) return;
   // Never send a query string to analytics — a handed-off payment scenario can
-  // ride in ?q= / ?next=. Send origin + path only.
-  let clean: string | undefined;
-  if (url) {
-    try {
-      const u = new URL(url);
-      clean = u.origin + u.pathname;
-    } catch {
-      clean = undefined;
-    }
-  }
-  posthog.capture("$pageview", clean ? { $current_url: clean } : undefined);
+  // ride in ?q= / ?next= / ?d=, a shared flow in #f= or /share/<hash>. Send
+  // origin + redacted path only (analyticsPageLocation).
+  if (url) captureGaPageview(url);
 }
 
 // Per-tab anonymous session id. Mint it on the first analytics event, which is
@@ -141,7 +131,7 @@ function readSessionId(): string | undefined {
   }
 }
 
-// Mirror named events into our OWN store (Supabase) so interactions show in
+// Mirror named events into our OWN store (Neon Postgres) so interactions show in
 // /admin without a third-party dashboard. Content-free by contract: event name +
 // small structured props only, never raw prompt text. Fire-and-forget with
 // keepalive so an event fired during navigation still lands; never throws.
@@ -158,27 +148,34 @@ function logEventToStore(event: AnalyticsEvent, props?: Props) {
   }
 }
 
-// Fan a domain event out to PostHog, Google Analytics, and our own store.
+// Fan a domain event out to Google Analytics and our own store.
+// Every event carries environment + is_internal (context first, so the store's
+// 12-key cap can never drop them), and props pass the content scrubber.
 export function track(event: AnalyticsEvent, props?: Props) {
-  if (typeof window === "undefined" || isOptedOut()) return;
+  if (typeof window === "undefined" || isTrackingExcluded()) return;
   if (event === "flow_completed") {
     try {
       sessionStorage.removeItem(FIRST_ACTION_KEY);
     } catch {}
   }
-  if (posthogReady) posthog.capture(event, props);
-  if (gaEnabled && typeof window.gtag === "function") window.gtag("event", event, props ?? {});
-  logEventToStore(event, props);
+  // ctx spread twice: first so its keys lead (store key cap), last so a call
+  // site can never overwrite environment / is_internal.
+  const ctx = analyticsContext();
+  const payload = { ...ctx, ...sanitizeEventProps(props), ...ctx };
+  if (gaReady && typeof window.gtag === "function") window.gtag("event", event, payload);
+  logEventToStore(event, payload);
+  forwardToVercel(event, payload);
 }
 
-/** Record only the first meaningful action after the latest completed flow. */
-export function trackFirstPostFlowAction(action: string) {
-  if (typeof window === "undefined" || isOptedOut()) return;
-  try {
-    if (sessionStorage.getItem(FIRST_ACTION_KEY)) return;
-    sessionStorage.setItem(FIRST_ACTION_KEY, action);
-  } catch {
-    // Storage can be blocked; a duplicate event is preferable to losing it.
-  }
-  track("first_post_flow_action", { action });
+/**
+ * An outbound link click. destination and placement are enums; the URL is not
+ * sent. Cal.com links also fire booking_click.
+ */
+export function trackOutbound(href: string, placement: string, pageHost?: string): void {
+  const host = pageHost ?? (typeof window === "undefined" ? "" : window.location.hostname);
+  const destination = outboundDestination(href, host);
+  if (!destination) return;
+  const place = isPlacement(placement) ? placement : "page";
+  track("outbound_click", { destination, placement: place });
+  if (destination === "cal") track("booking_click", { placement: place });
 }

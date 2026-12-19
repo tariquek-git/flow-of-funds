@@ -3,8 +3,7 @@
  *  1. Every seed flow validates against the schema.
  *  2. Every seed survives the op round-trip: flowToOps(seed) applied to an
  *     empty flow re-validates and preserves node/edge/lane counts.
- *  3. Spend-safety asserts (cost.ts unknown-model fail-safe) — see
- *     scripts/spend-safety.ts.
+ *  3. Spend-safety asserts (cost.ts unknown-model fail-safe).
  * Run: pnpm eval
  */
 import { FLOW_CATALOG } from "../src/lib/flows/catalog";

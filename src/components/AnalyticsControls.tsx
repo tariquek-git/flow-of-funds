@@ -82,10 +82,10 @@ export function AnalyticsControls({
   }, [datePreset, eventFilter, onRefresh]);
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#e4dfd2] bg-white px-3.5 py-2.5 shadow-[0_4px_16px_rgba(28,28,28,0.04)]">
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2.5 shadow-[var(--shadow-md)]">
       {/* Date presets */}
       <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+        <span className="mr-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--mute)]">
           Period
         </span>
         {(Object.keys(PRESET_LABELS) as DatePreset[]).map((preset) => {
@@ -97,8 +97,8 @@ export function AnalyticsControls({
               onClick={() => changePreset(preset)}
               className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
                 active
-                  ? "bg-[#1c1c1c] text-white"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-[#1c1c1c]"
+                  ? "bg-[var(--go-bg)] text-[var(--go-text)]"
+                  : "text-[var(--mute)] hover:bg-[var(--surface-2)] hover:text-[var(--ink)]"
               }`}
             >
               {PRESET_LABELS[preset]}
@@ -108,17 +108,17 @@ export function AnalyticsControls({
       </div>
 
       {/* Divider */}
-      <span className="hidden h-4 w-px bg-[#e4dfd2] sm:inline-block" />
+      <span className="hidden h-4 w-px bg-[var(--line)] sm:inline-block" />
 
       {/* Event type filter (Clicks tab context) */}
       <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
+        <span className="mr-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--mute)]">
           Event
         </span>
         <select
           value={eventFilter ?? ""}
           onChange={(e) => changeEvent(e.target.value || null)}
-          className="rounded-lg border border-[#e4dfd2] bg-white px-2 py-1 text-[11.5px] font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#1c1c1c]/20"
+          className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--ink-2)] focus:outline-none focus:ring-1 focus:ring-[var(--focus)]/20"
         >
           <option value="">All events</option>
           {EVENT_NAMES.map((name) => (
@@ -133,26 +133,10 @@ export function AnalyticsControls({
       <button
         onClick={handleRefresh}
         disabled={loading}
-        className="ml-auto rounded-lg border border-[#e4dfd2] bg-white px-3 py-1.5 text-[12px] font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+        className="ml-auto rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[12px] font-semibold text-[var(--mute)] hover:bg-[var(--surface-2)] disabled:opacity-40"
       >
         {loading ? "…" : "Refresh"}
       </button>
     </div>
   );
-}
-
-/**
- * Build a URL query string from the controls state. Returns a Record suitable
- * for URLSearchParams. Omits defaults (null) to keep URLs clean.
- */
-export function controlParams(
-  state: AnalyticsControlsState,
-  extra?: Record<string, string>,
-): Record<string, string> {
-  const params: Record<string, string> = {};
-  if (state.since) params.since = state.since;
-  if (state.eventFilter) params.event = state.eventFilter;
-  // Also always pass the preset as a hint for the UI
-  if (state.datePreset !== "all") params.preset = state.datePreset;
-  return { ...params, ...extra };
 }

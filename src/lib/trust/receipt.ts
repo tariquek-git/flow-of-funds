@@ -11,7 +11,7 @@ export const QUALITY_LIMITATION =
 
 export type ReceiptOrigin = {
   kind: "curated-template" | "ai-draft" | "edited-flow";
-  label: "Curated template" | "AI draft" | "Edited flow";
+  label: "Curated example" | "AI draft" | "Edited flow";
   detail: string;
 };
 
@@ -55,9 +55,9 @@ export type FlowTrustReceipt = {
 const ORIGIN_BY_SOURCE: Record<FoFMetadata["source"], ReceiptOrigin> = {
   seed: {
     kind: "curated-template",
-    label: "Curated template",
+    label: "Curated example",
     detail:
-      "Built from a fixed library template. Check its sources, assumptions, and current scheme rules before use.",
+      "Built from a fixed library example. Check its sources, assumptions, and current scheme rules before use.",
   },
   "ai-generated": {
     kind: "ai-draft",

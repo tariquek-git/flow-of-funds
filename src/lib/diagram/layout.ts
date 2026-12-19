@@ -2,16 +2,23 @@ import dagre from "@dagrejs/dagre";
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import type { EdgeLayer, FlowOfFunds, FoFEdge, FoFNode } from "@/lib/schema/flow";
 import type { DetailLevel } from "@/lib/state/store";
+// Circular-safe: custody.ts imports edgeLayers from here; both modules export
+// only hoisted function declarations and neither calls the other at module
+// evaluation time.
+import { custodyIds, holdsValue } from "@/lib/diagram/custody";
+import { EDGE_KIND_LEGEND, EDGE_KIND_STYLE, edgeLayers, edgeStyle } from "@/lib/diagram/edgeStyle";
 
 const BAND_PAD_R = 28;
 
 /** Node footprint per detail level — the dial changes density, not just text.
-    Exported so the canvas can build node-box rects for chip collision-avoidance.
-    No overview row: Simple is the StoryStrip component, never a canvas layout. */
-export const DIMS: Partial<Record<DetailLevel, { w: number; h: number; ranksep: number; lanePad: number }>> &
-  Record<"standard" | "full", { w: number; h: number; ranksep: number; lanePad: number }> = {
-  standard: { w: 224, h: 96, ranksep: 80, lanePad: 92 },
-  full: { w: 230, h: 118, ranksep: 80, lanePad: 96 },
+    Exported so the canvas can build node-box rects for chip collision-avoidance. */
+// Party card footprint per label mode. Look v2 (2026-09-26): 17px names,
+// a 40px icon tile and 14px padding, so the standard card is 248 x 76 (the
+// mockup's 210-240px cards). Layout v2 sizes ELK's boxes from these.
+export const DIMS: Record<DetailLevel, { w: number; h: number; ranksep: number; lanePad: number }> = {
+  overview: { w: 196, h: 56, ranksep: 60, lanePad: 72 },
+  standard: { w: 248, h: 76, ranksep: 80, lanePad: 96 },
+  full: { w: 264, h: 126, ranksep: 80, lanePad: 100 },
 };
 
 export function isMessageEdge(type: string): boolean {
@@ -33,32 +40,30 @@ export function legendCategory(edgeType: string): string {
   return "auth"; // authorization, clearing, transfer, and any fallback
 }
 
-/**
- * The STORY layer(s) a leg belongs to — money / message / exception — the unit
- * the lens switch selects (distinct from legendCategory's colour bucket). Honours
- * an explicit `edge.layers` tag; otherwise falls back to a coarse guess from the
- * type. The fallback is deliberately lossy: a money-committing leg typed
- * `authorization`/`clearing` resolves to "message", which is exactly why seeds +
- * the generator should tag `layers` so the "Follow the money" lens stays whole.
- */
-export function edgeLayers(edge: Pick<FoFEdge, "type" | "layers">): EdgeLayer[] {
-  if (edge.layers && edge.layers.length) return edge.layers;
-  switch (edge.type) {
-    case "settlement":
-    case "funding":
-    case "fee":
-    case "interchange":
-    case "transfer":
-      return ["money"];
-    case "refund":
-    case "chargeback":
-      return ["exception"];
-    default: // authorization, clearing, notification, reconciliation
-      return ["message"];
-  }
+// edgeLayers lives with the money-vs-message classification (edgeStyle.ts) so
+// the layer chips, the drawing and the Steps list share one source of truth.
+export { edgeLayers };
+
+/** The story lenses (one per EdgeLayer) plus "custody", the "where it sits"
+    lens: money legs touching a treasury node stay bright and other parties dim
+    (see buildEdges + applyCustodyDim). Keep in lockstep with FlowLens in
+    state/store.ts and the set_view lens enum in lib/agent/tools.ts. */
+export type FlowLens = "all" | EdgeLayer | "custody";
+
+/** The active layer set: one lens or several (the studio's layer chips, where
+    shift-click adds a layer). Any set containing "all", or an empty set, means
+    the whole flow. */
+export type LensSet = FlowLens | readonly FlowLens[];
+
+export function lensList(lens: LensSet): FlowLens[] {
+  const list = typeof lens === "string" ? [lens] : [...lens];
+  return !list.length || list.includes("all") ? ["all"] : [...new Set(list)];
 }
 
-export type FlowLens = "all" | EdgeLayer;
+/** True when the set focuses the whole flow. */
+export function lensIsAll(lens: LensSet): boolean {
+  return lensList(lens)[0] === "all";
+}
 
 /**
  * Is a leg in focus given the active lens (story layer) + legend category? Used
@@ -69,11 +74,17 @@ export type FlowLens = "all" | EdgeLayer;
  * money legs. "all"/null match everything.
  */
 export function edgeInFocus(
-  edge: Pick<FoFEdge, "type" | "layers">,
+  edge: Pick<FoFEdge, "type" | "layers" | "label">,
   lens: FlowLens,
   category: string | null,
 ): boolean {
-  const lensOk = lens === "all" || edgeLayers(edge).includes(lens);
+  // "custody" is the one lens this signature cannot answer alone: its focus set
+  // (money legs touching a treasury node) needs the whole flow, so buildEdges
+  // owns it (composing the treasury test with THIS function at lens "all" for
+  // the category half). A context-free caller passing "custody" gets the
+  // conservative no-match: legs de-emphasize, never disappear.
+  const lensOk =
+    lens === "all" ? true : lens === "custody" ? false : edgeLayers(edge).includes(lens);
   const catOk = !category || legendCategory(edge.type) === category;
   return lensOk && catOk;
 }
@@ -85,92 +96,21 @@ export function edgeInFocus(
  * emitted as non-interactive nodes behind everything else. Falls back to pure
  * dagre when there are no lanes. Honors a node's saved position (drag).
  */
-/**
- * Story order for Simple: the visible money legs ordered by their position
- * ALONG THE MONEY PATH (a topological walk of the induced subgraph), not by
- * time. Simple's dagre x-axis is topological, so numbering the same way makes
- * chips ascend 1..k left-to-right — the sentence read. The temporal truth (a
- * recipient can be credited before banks settle) lives at Detailed and in the
- * Timing view; Simple deliberately tells the plumbing story. Deterministic:
- * zero-indegree ties break by the earliest ordinal touching the node, a node's
- * out-legs order by ordinal then declared index, and any cycle remnant falls
- * back to plain ordinal order. Shared by buildEdges (chip numbers), StepView,
- * and the walkthrough via orderedVisibleEdges so the three can never disagree.
- */
-export function storyOrderedEdges(edges: FoFEdge[]): FoFEdge[] {
-  if (edges.length <= 1) return [...edges];
-  const nodeIds = [...new Set(edges.flatMap((e) => [e.source, e.target]))];
-  const indeg = new Map(nodeIds.map((n) => [n, 0]));
-  const out = new Map<string, FoFEdge[]>();
-  const edgeIndex = new Map(edges.map((e, i) => [e.id, i]));
-  for (const e of edges) {
-    indeg.set(e.target, (indeg.get(e.target) ?? 0) + 1);
-    (out.get(e.source) ?? out.set(e.source, []).get(e.source)!).push(e);
-  }
-  const firstOrd = new Map<string, number>();
-  edges.forEach((e, i) => {
-    const ord = e.ordinal ?? i + 1;
-    for (const id of [e.source, e.target]) {
-      const prev = firstOrd.get(id);
-      if (prev === undefined || ord < prev) firstOrd.set(id, ord);
-    }
-  });
-  const rank = (id: string) => firstOrd.get(id) ?? Number.MAX_SAFE_INTEGER;
-  const ready = nodeIds.filter((n) => (indeg.get(n) ?? 0) === 0);
-  const ordered: FoFEdge[] = [];
-  const emitted = new Set<string>();
-  while (ready.length) {
-    ready.sort((a, b) => rank(a) - rank(b));
-    const n = ready.shift()!;
-    const outs = [...(out.get(n) ?? [])].sort(
-      (a, b) =>
-        (a.ordinal ?? 0) - (b.ordinal ?? 0) ||
-        (edgeIndex.get(a.id) ?? 0) - (edgeIndex.get(b.id) ?? 0),
-    );
-    for (const e of outs) {
-      if (!emitted.has(e.id)) {
-        emitted.add(e.id);
-        ordered.push(e);
-      }
-      indeg.set(e.target, (indeg.get(e.target) ?? 1) - 1);
-      if ((indeg.get(e.target) ?? 0) === 0) ready.push(e.target);
-    }
-  }
-  const rest = edges
-    .filter((e) => !emitted.has(e.id))
-    .sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
-  return [...ordered, ...rest];
-}
-
-/**
- * The ONE reading order for the currently visible legs — what the chip numbers,
- * the mobile StepView list, and the walkthrough all follow. Simple reads in
- * story (money-path) order; Detailed/Expert read in ordinal (temporal) order.
- */
-export function orderedVisibleEdges(flow: FlowOfFunds, detail: DetailLevel): FoFEdge[] {
-  const visible = visibleEdges(flow, detail, null);
-  if (detail === "overview") return storyOrderedEdges(visible);
-  return [...visible].sort(
-    (a, b) => (a.ordinal ?? Number.MAX_SAFE_INTEGER) - (b.ordinal ?? Number.MAX_SAFE_INTEGER),
-  );
-}
-
 export function layoutFlow(
   flow: FlowOfFunds,
   detail: DetailLevel = "standard",
   edgeFilter: string | null = null,
-  lens: FlowLens = "all",
+  lens: LensSet = "all",
+  direction: "LR" | "TB" = "LR",
 ): { nodes: Node[]; edges: Edge[] } {
   // Defensive: a persisted snapshot can smuggle an invalid detail level past
   // the type system; fall back to standard instead of destructuring undefined.
-  // (The canvas never renders at overview anymore — Simple is the StoryStrip
-  // component, not a graph layout — so this path only sees standard/full.)
   const dims = DIMS[detail] ?? DIMS.standard;
   const { w: NODE_W, h: NODE_H, ranksep, lanePad } = dims;
   const LANE_H = NODE_H + lanePad;
   const graph = new dagre.graphlib.Graph();
   graph.setDefaultEdgeLabel(() => ({}));
-  graph.setGraph({ rankdir: "LR", ranksep, nodesep: 52, marginx: 16, marginy: 16 });
+  graph.setGraph({ rankdir: direction, ranksep, nodesep: 52, marginx: 16, marginy: 16 });
 
   for (const n of flow.nodes) graph.setNode(n.id, { width: NODE_W, height: NODE_H });
   for (const e of flow.edges) graph.setEdge(e.source, e.target);
@@ -233,8 +173,8 @@ export function layoutFlow(
     nodes.unshift(...bands);
   }
 
-  const edges = buildEdges(flow, edgeFilter, lens);
-  return { nodes, edges };
+  const edges = buildEdges(flow, detail, edgeFilter, lens);
+  return { nodes: applyCustodyDim(applyGhosting(nodes, edges, flow), lens), edges };
 }
 
 /**
@@ -244,11 +184,13 @@ export function layoutFlow(
  * two layouts. Extracted from layoutFlow so layoutFlowLanes reuses it verbatim
  * instead of forking a second, drift-prone copy.
  *
- * Focus+context. A lens (story) or legend category never REMOVES a leg, it dims
+ * Focus+context. Which legs EXIST is the detail dial's job (overview thins out
+ * message legs). A lens (story) or legend category never REMOVES a leg, it dims
  * the rest to faint context so the WHOLE flow always reads while one story is
- * traced. (The canvas only renders at standard/full — Simple is the StoryStrip —
- * so every leg is always a candidate and chips print the flow's own normalized
- * ordinals.)
+ * traced. When a lens is focusing a story, show every leg so that story's path
+ * stays complete regardless of detail, and let the dim carry the focus.
+ * edgeFilter is intentionally passed as null to visibleEdges: it now dims, never
+ * removes, so the candidate set is the full detail-appropriate flow.
  *
  * arrivalFocus (a glossary "See it move" deep link landing) borrows the same
  * dim: while set it overrides lens/legend focus so only the target element's
@@ -256,33 +198,61 @@ export function layoutFlow(
  */
 export function buildEdges(
   flow: FlowOfFunds,
+  detail: DetailLevel,
   edgeFilter: string | null,
-  lens: FlowLens,
+  lens: LensSet,
   arrivalFocus: { kind: "node" | "edge"; id: string } | null = null,
 ): Edge[] {
-  return flow.edges.map((e) => {
-    const color = edgeColor(e.type);
-    const isMessage = isMessageEdge(e.type);
+  const lenses = lensList(lens);
+  const all = lenses[0] === "all";
+  const candidates = all ? visibleEdges(flow, detail, null) : flow.edges;
+  // "Where it sits" (custody lens): a leg is focused when it MOVES VALUE (money
+  // layer) AND touches a treasury node, where value actually rests between hops,
+  // so the bright path is the money entering and leaving the accounts that hold
+  // it. Composed with the legend-category focus exactly like the story lenses
+  // (edgeInFocus at lens "all" applies just the category half here). Computed in
+  // buildEdges rather than edgeInFocus because it needs the flow's treasury set;
+  // everything else still dims to faint context, never removed.
+  const custodyTreasury = lenses.includes("custody") ? new Set(custodyIds(flow)) : null;
+  const stories = lenses.filter((l) => l !== "custody");
+  return candidates.map((e) => {
+    // Style follows whether money moves on the step, not the edge type
+    // (beta round 2: auth / clearing / SWIFT instructions drew as money).
+    const look = edgeStyle(e);
+    const color = look.color;
+    const isMessage = look.message;
     const focused = arrivalFocus
       ? arrivalFocus.kind === "edge"
         ? e.id === arrivalFocus.id
         : e.source === arrivalFocus.id || e.target === arrivalFocus.id
-      : edgeInFocus(e, lens, edgeFilter);
-    const baseWidth = isMessage ? 1.4 : e.emphasis === "secondary" ? 1.6 : 2.2;
+      : (custodyTreasury &&
+          edgeLayers(e).includes("money") &&
+          (custodyTreasury.has(e.source) || custodyTreasury.has(e.target)) &&
+          edgeInFocus(e, "all", edgeFilter)) ||
+        stories.some((l) => edgeInFocus(e, l, edgeFilter));
+    // Thin, even strokes: weight does not carry meaning here (colour + dash +
+    // the numbered dot do), so the money backbone is only slightly heavier.
+    // Settlement carries its own weight (2px, edgeStyle.ts) so the cobalt
+    // bank-to-bank legs read at a glance.
+    const baseWidth = (look.width ?? (isMessage ? 1.5 : 2)) - (e.emphasis === "secondary" && !isMessage ? 0.5 : 0);
+    // React Flow sizes markers in stroke-width units: keep every arrowhead
+    // about 9px long whatever the line weight (look v2).
+    const mk = Math.round((18 / baseWidth) * 10) / 10;
     return {
       id: e.id,
       source: e.source,
       target: e.target,
       type: "fofEdge",
       data: focused ? e : { ...e, _dimmed: true },
-      markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+      markerEnd: { type: MarkerType.ArrowClosed, color, width: mk, height: mk },
       ...(e.direction === "bidirectional"
-        ? { markerStart: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 } }
+        ? { markerStart: { type: MarkerType.ArrowClosed, color, width: mk, height: mk } }
         : {}),
       style: {
-        strokeWidth: focused ? baseWidth : 1.1,
+        strokeWidth: focused ? baseWidth : 1,
         stroke: color,
-        ...(isMessage ? { strokeDasharray: "6 4" } : {}),
+        ...(look.dash ? { strokeDasharray: look.dash } : {}),
+        ...(look.cap ? { strokeLinecap: look.cap } : {}),
         opacity: !focused ? 0.12 : e.emphasis === "muted" ? 0.55 : 1,
       },
     };
@@ -369,7 +339,7 @@ export function layoutFlowLanes(
   flow: FlowOfFunds,
   detail: DetailLevel = "standard",
   edgeFilter: string | null = null,
-  lens: FlowLens = "all",
+  lens: LensSet = "all",
 ): { nodes: Node[]; edges: Edge[] } {
   const dims = DIMS[detail] ?? DIMS.standard;
   const { w: NODE_W, h: NODE_H, lanePad } = dims;
@@ -430,8 +400,8 @@ export function layoutFlowLanes(
     nodes.unshift(...bands);
   }
 
-  const edges = buildEdges(flow, edgeFilter, lens);
-  return { nodes, edges };
+  const edges = buildEdges(flow, detail, edgeFilter, lens);
+  return { nodes: applyCustodyDim(applyGhosting(nodes, edges, flow), lens), edges };
 }
 
 /**
@@ -465,7 +435,7 @@ export function layoutFlowTimeline(
   flow: FlowOfFunds,
   detail: DetailLevel = "standard",
   edgeFilter: string | null = null,
-  lens: FlowLens = "all",
+  lens: LensSet = "all",
 ): { nodes: Node[]; edges: Edge[] } {
   const dims = DIMS[detail] ?? DIMS.standard;
   const { w: NODE_W, h: NODE_H, lanePad } = dims;
@@ -556,8 +526,8 @@ export function layoutFlowTimeline(
     nodes.unshift(...bands);
   }
 
-  const edges = buildEdges(flow, edgeFilter, lens);
-  return { nodes, edges };
+  const edges = buildEdges(flow, detail, edgeFilter, lens);
+  return { nodes: applyCustodyDim(applyGhosting(nodes, edges, flow), lens), edges };
 }
 
 /**
@@ -665,113 +635,6 @@ export function parseTimingBucket(timing?: string): { order: number; label: stri
 }
 
 /**
- * Guarantee every HUMAN party (an `endpoint` node — the cardholder, the employer,
- * the sender, the merchant, the employee) appears in Simple's story, by adding the
- * fewest EXISTING legs needed to attach each one to the money set.
- *
- * Why this exists: Simple selects money-layer legs, but in card, payroll and pull
- * flows the payer's leg is an `authorization` tagged as a message, so the payer was
- * dropped — and StoryStrip then printed them under "Not part of the money path".
- * That turned an omission into a false assertion about the person whose money it is
- * (measured: 19 of 27 seeds). Simple's promise is "who pays whom", and "whom" is a
- * person, not a settlement account.
- *
- * Nothing is invented. A bridge leg is always an edge the author or the model
- * already drew, with its own label, description, provenance and sources intact.
- * The pass is purely ADDITIVE — it can never drop a leg Simple shows today, so the
- * flows that already read well come out byte-identical.
- *
- * Deterministic by construction: humans are visited in earliest-ordinal order, and
- * each bridge is chosen by (1) fewest hops, (2) landing on a node where the money
- * story starts (so the chain connects rather than dead-ends), (3) leg type rank,
- * (4) lowest ordinal, (5) outward before inward.
- */
-export function anchorEndpoints(flow: FlowOfFunds, money: FoFEdge[]): FoFEdge[] {
-  const selected = new Set(money.map((e) => e.id));
-  const reached = new Set(money.flatMap((e) => [e.source, e.target]));
-  // Where the money story starts: reached nodes with no incoming money leg.
-  const hasIncoming = new Set(money.map((e) => e.target));
-  const moneySources = new Set([...reached].filter((n) => !hasIncoming.has(n)));
-
-  const touches = (id: string) => flow.edges.filter((e) => e.source === id || e.target === id);
-  // A leg is bridgeable if it isn't already shown, isn't author-demoted, and isn't
-  // an exception/recon leg (those are their own story, not a way in).
-  const bridgeable = (e: FoFEdge) =>
-    !selected.has(e.id) &&
-    e.emphasis !== "secondary" &&
-    !["reconciliation", "refund", "chargeback"].includes(e.type);
-  const typeRank = (t: string) =>
-    ["transfer", "funding", "settlement"].includes(t) ? 0
-      : ["authorization", "clearing"].includes(t) ? 1
-        : ["interchange", "fee"].includes(t) ? 2
-          : 3;
-
-  const firstOrdinal = new Map<string, number>();
-  flow.edges.forEach((e, i) => {
-    const ord = e.ordinal ?? i + 1;
-    for (const id of [e.source, e.target]) {
-      const prev = firstOrdinal.get(id);
-      if (prev === undefined || ord < prev) firstOrdinal.set(id, ord);
-    }
-  });
-
-  const humans = flow.nodes
-    .filter((n) => n.type === "endpoint" && touches(n.id).length > 0)
-    .sort(
-      (a, b) =>
-        (firstOrdinal.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
-        (firstOrdinal.get(b.id) ?? Number.MAX_SAFE_INTEGER),
-    );
-
-  // Proportional safety valve: a bridge budget that can't let noise outgrow the
-  // story it is attaching to.
-  const budget = Math.max(2, Math.ceil(money.length / 2));
-  let spent = 0;
-
-  for (const human of humans) {
-    if (reached.has(human.id) || spent >= budget) continue;
-    // Breadth-first over <= 2 hops, outward (the payer case) and inward (payee).
-    type Path = { legs: FoFEdge[]; end: string; outward: boolean };
-    const candidates: Path[] = [];
-    for (const first of touches(human.id).filter(bridgeable)) {
-      const outward = first.source === human.id;
-      const end1 = outward ? first.target : first.source;
-      candidates.push({ legs: [first], end: end1, outward });
-      if (reached.has(end1)) continue; // 1 hop already lands; no need to extend
-      for (const second of touches(end1).filter(bridgeable)) {
-        if (second.id === first.id) continue;
-        const end2 = second.source === end1 ? second.target : second.source;
-        if (end2 === human.id) continue;
-        candidates.push({ legs: [first, second], end: end2, outward });
-      }
-    }
-    const landing = candidates.filter((c) => reached.has(c.end));
-    const pool = landing.length ? landing : candidates;
-    if (!pool.length) continue;
-    pool.sort(
-      (a, b) =>
-        a.legs.length - b.legs.length ||
-        Number(moneySources.has(b.end)) - Number(moneySources.has(a.end)) ||
-        typeRank(a.legs[0].type) - typeRank(b.legs[0].type) ||
-        (a.legs[0].ordinal ?? 0) - (b.legs[0].ordinal ?? 0) ||
-        Number(b.outward) - Number(a.outward),
-    );
-    const best = pool[0];
-    if (spent + best.legs.length > budget) continue;
-    for (const leg of best.legs) {
-      selected.add(leg.id);
-      reached.add(leg.source);
-      reached.add(leg.target);
-    }
-    spent += best.legs.length;
-  }
-
-  // Preserve declared order: storyOrderedEdges uses declared index as its final
-  // tiebreak, so returning a filtered flow.edges keeps ordering deterministic.
-  return flow.edges.filter((e) => selected.has(e.id));
-}
-
-/**
  * The legs that should render for a given detail level + legend filter. Shared by
  * the swimlane layout (above) and the mobile Step view so the two never disagree.
  * Overview drops message/recon legs (the dial's whole point); an isolated legend
@@ -793,20 +656,12 @@ export function visibleEdges(
     // while KEEPING the switch fee and a reversal exception (backwards), and for
     // 8 of the 26 seeds dropped nothing at all. Guard: if a flow somehow has no
     // money leg, fall back to the old drop-messages set so the canvas is never
-    // empty. Nodes left leg-less by this thinning appear in the
-    // StoryStrip's "Not part of the money path" row.
+    // empty. Nodes left leg-less by this thinning are ghosted (dimmed, not
+    // removed) in the layouts, so the money story reads without orphan boxes.
     const money = flow.edges.filter(
       (e) => edgeLayers(e).includes("money") && e.emphasis !== "secondary",
     );
-    // Double fallback: no money legs -> drop only messages; if THAT is also
-    // empty (a pure notification/reconciliation flow), show everything rather
-    // than an arrow-less canvas.
-    const nonMessage = flow.edges.filter((e) => !isMessageEdge(e.type));
-    detailEdges = money.length
-      ? anchorEndpoints(flow, money)
-      : nonMessage.length
-        ? nonMessage
-        : flow.edges;
+    detailEdges = money.length ? money : flow.edges.filter((e) => !isMessageEdge(e.type));
   } else {
     detailEdges = flow.edges;
   }
@@ -815,26 +670,222 @@ export function visibleEdges(
     : detailEdges;
 }
 
-// Warm-family edge palette. The brand has ONE accent (crimson) and NO blue/green;
-// these hexes mirror globals.css tokens so the canvas, the on-canvas legend, and the
-// exported PNG never drift back to tech-blue/green. The arc varies hue AND lightness
-// (charcoal -> maple -> gold -> crimson + warm grey) so the 5 buckets stay separable
-// in greyscale and under common colourblindness. edgeColor() and EDGE_LEGEND below
-// MUST stay in lockstep (same 5 hexes).
-export function edgeColor(type: string): string {
-  if (type === "settlement" || type === "funding") return "#c9962f"; // gold = money landing
-  if (type === "authorization" || type === "clearing" || type === "transfer") return "#1c1c1c"; // charcoal backbone
-  if (type === "chargeback" || type === "refund") return "#C41E3A"; // crimson = exception
-  if (type === "fee" || type === "interchange") return "#8a5a14"; // deep maple
-  return "#8a857c"; // notification, reconciliation, and anything message-like (warm grey)
+/**
+ * The legs the card layout is computed from. It depends on the detail dial only,
+ * never on the lens or the legend filter, so switching layers fades or hides
+ * cards but never moves one (DESIGN: "switching layers never moves a card").
+ * The phone used to lay out only the lens's own legs, which re-flowed one
+ * column into two on the Settlement lens (QA 2026-10-07).
+ */
+export function layoutLegs(flow: FlowOfFunds, detail: DetailLevel): FoFEdge[] {
+  return visibleEdges(flow, detail, null);
 }
 
-/** `key` is the legendCategory() bucket this row isolates when clicked in the
-    on-canvas legend filter; it maps 1:1 to a color (kept in lockstep with edgeColor). */
-export const EDGE_LEGEND: { key: string; label: string; color: string; dashed?: boolean }[] = [
-  { key: "auth", label: "Authorization / clearing", color: "#1c1c1c" },
-  { key: "settlement", label: "Settlement / funding", color: "#c9962f" },
-  { key: "fee", label: "Fees / interchange", color: "#8a5a14" },
-  { key: "refund", label: "Refund / chargeback", color: "#C41E3A" },
-  { key: "message", label: "Messages / recon", color: "#8a857c", dashed: true },
-];
+/**
+ * Dim (never remove) any party that HAS legs in the full flow but none in the
+ * currently-rendered set — e.g. the Interac switch when Simple shows only the
+ * money legs, which is itself the lesson ("Interac never touches the funds"). A
+ * genuinely leg-less CONTEXT node (a regulator shown for oversight) has no legs
+ * in the full flow either, so it is left untouched, not ghosted. When a lens is
+ * active buildEdges keeps every leg (dimmed), so `rendered` is full and nothing
+ * ghosts — ghosting only kicks in where the detail dial actually removed legs.
+ */
+function applyGhosting(nodes: Node[], edges: Edge[], flow: FlowOfFunds): Node[] {
+  const hasLeg = new Set<string>();
+  for (const e of flow.edges) {
+    hasLeg.add(e.source);
+    hasLeg.add(e.target);
+  }
+  const rendered = new Set<string>();
+  for (const e of edges) {
+    rendered.add(e.source);
+    rendered.add(e.target);
+  }
+  return nodes.map((nd) => {
+    if (nd.type !== "fofNode") return nd;
+    const n = nd.data as FoFNode;
+    // Never ghost an ENDPOINT — the human parties (sender, cardholder, merchant,
+    // recipient) are the "who pays whom" the money story is ABOUT, so they stay
+    // visible even when their initiating leg is an authorization (a message leg)
+    // rather than a money leg. A card purchase is exactly this case: dropping the
+    // cardholder from "a coffee, tapped" reads as "you don't matter." Ghost only
+    // the infrastructure that truly falls out of the money path (the scheme
+    // switch, a network node) — institutions/intermediaries/treasury.
+    if (n.type === "endpoint") return nd;
+    return hasLeg.has(nd.id) && !rendered.has(nd.id)
+      ? { ...nd, data: { ...n, _ghosted: true } }
+      : nd;
+  });
+}
+
+/**
+ * Off-lens fade (2026-10-02). On desktop a lens dims the legs outside it to
+ * faint context, but the parties stayed at full strength, so in the default
+ * Money + Settlement view a card network's switch and its settlement service,
+ * whose legs are all messages, floated with no visible line. A party that HAS
+ * legs, none of them lit under the active lens, now fades with its legs
+ * (`_offLens`, same opacity as a ghost), which is itself the lesson: no money
+ * moves through it. Endpoints never fade, and a leg-less context node (a
+ * regulator) is left alone. Decoration only: positions never change, and
+ * nodes that do not fade keep their object identity. Returns `nodes` itself
+ * when nothing fades (no lens, or every party has a lit leg).
+ */
+export function fadeOffLensNodes(nodes: Node[], edges: Edge[], flow: FlowOfFunds): Node[] {
+  const lit = new Set<string>();
+  let anyDimmed = false;
+  for (const e of edges) {
+    if ((e.data as { _dimmed?: boolean } | undefined)?._dimmed) {
+      anyDimmed = true;
+      continue;
+    }
+    lit.add(e.source);
+    lit.add(e.target);
+  }
+  if (!anyDimmed) return nodes;
+  const hasLeg = new Set(flow.edges.flatMap((e) => [e.source, e.target]));
+  let changed = false;
+  const out = nodes.map((nd) => {
+    if (nd.type !== "fofNode") return nd;
+    const n = nd.data as FoFNode;
+    if (n.type === "endpoint" || !hasLeg.has(nd.id) || lit.has(nd.id)) return nd;
+    changed = true;
+    return { ...nd, data: { ...nd.data, _offLens: true } };
+  });
+  return changed ? out : nodes;
+}
+
+/**
+ * Hidden-steps cue (2026-10-02 QA: the default Money view showed 4 of 14
+ * steps and nothing said the rest existed). Counts the legs the canvas draws
+ * LIT for a lens, against every leg in the flow. "Lit" is the same test as
+ * fadeOffLensNodes (no `_dimmed` mark from buildEdges), so the cue and the
+ * faded parties always agree. Legs the detail dial drops count as hidden too.
+ */
+export function shownStepCounts(
+  flow: FlowOfFunds,
+  detail: DetailLevel,
+  edgeFilter: string | null,
+  lens: LensSet,
+): { shown: number; total: number } {
+  const shown = buildEdges(flow, detail, edgeFilter, lens).filter(
+    (e) => !(e.data as { _dimmed?: boolean } | undefined)?._dimmed,
+  ).length;
+  return { shown, total: flow.edges.length };
+}
+
+/** Custody-lens node dim levels. CUSTODY_DIM matches the shipped out-of-focus
+    edge opacity (buildEdges) so dimmed parties and dimmed legs read as one
+    context layer; CUSTODY_DIM_ENDPOINT is the never-ghost-an-endpoint floor. */
+export const CUSTODY_DIM = 0.12;
+export const CUSTODY_DIM_ENDPOINT = 0.75;
+
+/**
+ * Vertical room (flow units) the "Where it sits" plate occupies BELOW a
+ * treasury card while the custody lens is active. The plate is absolutely
+ * positioned under the card (FofNode.tsx) so LAYOUT never changes with the
+ * lens — this allowance exists only for the two consumers that reason about
+ * rendered extent: the canvas chip-collision boxes (FlowCanvas nodeBoxes,
+ * lens-active only) and the PNG export bounds (export/exhibit.ts), so a
+ * bottom-row plate is neither overlapped by leg chips nor clipped out of the
+ * exported exhibit. Overview collapses the plate to just the kind chip, hence
+ * the smaller allowance. Slight over-allowance is fine (headroom, not
+ * geometry); keep in step with the plate rows in FofNode.tsx. The plate holds
+ * up its side of the contract by capping its own max-height at
+ * min(lanePad - 6, this allowance) with hidden overflow (CustodyPlate), so
+ * the rendered plate can never exceed what these consumers reserve nor bleed
+ * into the next row's card.
+ */
+export const CUSTODY_PLATE_ALLOWANCE: Record<DetailLevel, number> = {
+  overview: 36,
+  standard: 108,
+  full: 108,
+};
+
+/**
+ * "Where it sits" node decoration for the custody lens. Parties where value
+ * actually RESTS (holdsValue: treasury nodes, and any node whose authored
+ * custody names an account, such as a sponsor bank's FBO) stay full strength; every other party
+ * carries a `_custodyDim` opacity for the renderer to apply: infrastructure
+ * drops to the faint-context dim, while ENDPOINTS hold at the 0.75 floor — the
+ * never-ghost-an-endpoint rule: the humans the money story is about stay
+ * readable under every lens. Decoration ONLY: positions are never touched, so
+ * applying it can never re-run layout. Exported pure so the canvas can apply it
+ * in a cheap memo DOWNSTREAM of its stable positions memo (positions depend
+ * only on [flow, detail, viewMode]; the lens must never invalidate them —
+ * see FlowCanvas.tsx). Any non-custody lens returns the array untouched, same
+ * object identity, so memoized node views skip re-rendering.
+ */
+export function applyCustodyDim(nodes: Node[], lens: LensSet): Node[] {
+  // Parties dim only when "Where it sits" is the ONLY layer showing; combined
+  // with other layers the plates still appear but every party stays readable.
+  const lenses = lensList(lens);
+  if (lenses.length !== 1 || lenses[0] !== "custody") return nodes;
+  return nodes.map((nd) => {
+    if (nd.type !== "fofNode") return nd;
+    const n = nd.data as FoFNode;
+    if (holdsValue(n)) return nd;
+    const dim = n.type === "endpoint" ? CUSTODY_DIM_ENDPOINT : CUSTODY_DIM;
+    return { ...nd, data: { ...n, _custodyDim: dim } };
+  });
+}
+
+// Legacy per-type colour. The canvas styles legs by what they carry
+// (edgeStyle.ts), not by type; this maps a bare type onto the same tokens so
+// any caller still gets a colour from the one palette.
+export function edgeColor(type: string): string {
+  if (type === "settlement" || type === "funding") return EDGE_KIND_STYLE.settlement.color;
+  if (type === "authorization" || type === "clearing" || type === "transfer") return EDGE_KIND_STYLE.money.color;
+  if (type === "chargeback" || type === "refund") return EDGE_KIND_STYLE.exception.color;
+  if (type === "fee" || type === "interchange") return EDGE_KIND_STYLE.fee.color;
+  return EDGE_KIND_STYLE.message.color;
+}
+
+/** The studio's always-on legend: one row per drawn kind (money, settlement,
+    fees, netted fee, exceptions, messages). Keyed by edgeKind(), the same
+    classification the canvas strokes use (lib/diagram/edgeStyle.ts). */
+export const EDGE_LEGEND = EDGE_KIND_LEGEND;
+
+export function storyOrderedEdges(edges: FoFEdge[]): FoFEdge[] {
+  if (edges.length <= 1) return [...edges];
+  const nodeIds = [...new Set(edges.flatMap((e) => [e.source, e.target]))];
+  const indeg = new Map(nodeIds.map((n) => [n, 0]));
+  const out = new Map<string, FoFEdge[]>();
+  const edgeIndex = new Map(edges.map((e, i) => [e.id, i]));
+  for (const e of edges) {
+    indeg.set(e.target, (indeg.get(e.target) ?? 0) + 1);
+    (out.get(e.source) ?? out.set(e.source, []).get(e.source)!).push(e);
+  }
+  const firstOrd = new Map<string, number>();
+  edges.forEach((e, i) => {
+    const ord = e.ordinal ?? i + 1;
+    for (const id of [e.source, e.target]) {
+      const prev = firstOrd.get(id);
+      if (prev === undefined || ord < prev) firstOrd.set(id, ord);
+    }
+  });
+  const rank = (id: string) => firstOrd.get(id) ?? Number.MAX_SAFE_INTEGER;
+  const ready = nodeIds.filter((n) => (indeg.get(n) ?? 0) === 0);
+  const ordered: FoFEdge[] = [];
+  const emitted = new Set<string>();
+  while (ready.length) {
+    ready.sort((a, b) => rank(a) - rank(b));
+    const n = ready.shift()!;
+    const outs = [...(out.get(n) ?? [])].sort(
+      (a, b) =>
+        (a.ordinal ?? 0) - (b.ordinal ?? 0) ||
+        (edgeIndex.get(a.id) ?? 0) - (edgeIndex.get(b.id) ?? 0),
+    );
+    for (const e of outs) {
+      if (!emitted.has(e.id)) {
+        emitted.add(e.id);
+        ordered.push(e);
+      }
+      indeg.set(e.target, (indeg.get(e.target) ?? 1) - 1);
+      if ((indeg.get(e.target) ?? 0) === 0) ready.push(e.target);
+    }
+  }
+  const rest = edges
+    .filter((e) => !emitted.has(e.id))
+    .sort((a, b) => (a.ordinal ?? 0) - (b.ordinal ?? 0));
+  return [...ordered, ...rest];
+}

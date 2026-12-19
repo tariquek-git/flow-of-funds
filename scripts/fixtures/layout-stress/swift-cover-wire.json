@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "1.0",
+  "id": "stress-swift-cover-wire",
+  "metadata": {
+    "title": "Cross-border USD wire, SWIFT cover method",
+    "description": "LAYOUT STRESS FIXTURE, not an accuracy reference (scripts/check-layout-v2.ts only; never shown to users or cited as a template). Synthetic AI-style flow: a Canadian importer pays a Vietnamese supplier in USD. The customer transfer (pacs.008, MT103 legacy) goes direct to the beneficiary bank; the cover (pacs.009 COV, MT202 COV legacy) moves the money through correspondent banks settling over CHIPS.",
+    "jurisdiction": ["CA", "US"],
+    "primaryRails": ["SWIFT", "CHIPS", "Fedwire"],
+    "currencies": ["USD", "CAD"],
+    "createdAt": "2026-09-25T00:00:00.000Z",
+    "updatedAt": "2026-09-25T00:00:00.000Z",
+    "source": "ai-generated"
+  },
+  "nodes": [
+    { "id": "importer", "type": "endpoint", "label": "Importer (ordering customer)" },
+    { "id": "orderbank", "type": "institution", "subtype": "ordering bank", "label": "Ordering bank (Canadian bank)" },
+    { "id": "sendcorr", "type": "institution", "subtype": "correspondent", "label": "Sender's USD correspondent (New York)" },
+    { "id": "swift", "type": "intermediary", "subtype": "messaging network", "label": "SWIFT network" },
+    { "id": "chips", "type": "intermediary", "subtype": "settlement", "label": "CHIPS (settlement system)" },
+    { "id": "recvcorr", "type": "institution", "subtype": "correspondent", "label": "Receiver's USD correspondent (intermediary bank)" },
+    { "id": "benebank", "type": "institution", "subtype": "beneficiary bank", "label": "Beneficiary bank (Vietnam)" },
+    { "id": "supplier", "type": "endpoint", "label": "Supplier (beneficiary)" },
+    { "id": "fed", "type": "intermediary", "subtype": "central bank", "label": "Federal Reserve (prefunding via Fedwire)" }
+  ],
+  "edges": [
+    { "id": "w1", "source": "importer", "target": "orderbank", "type": "authorization", "rail": "Online banking", "currency": "CAD", "direction": "unidirectional", "ordinal": 1, "label": "Wire request: pay USD 250,000 to supplier (invoice, purpose code)", "timing": "Same day, before cutoff" },
+    { "id": "w2", "source": "importer", "target": "orderbank", "type": "funding", "rail": "Book transfer", "currency": "CAD", "direction": "unidirectional", "ordinal": 2, "label": "Account debited in CAD; FX to USD at bank's rate plus wire fee", "timing": "Immediate" },
+    { "id": "w3", "source": "orderbank", "target": "swift", "type": "clearing", "rail": "SWIFT", "currency": "USD", "direction": "unidirectional", "ordinal": 3, "label": "MT103 (legacy) customer credit transfer sent direct to beneficiary bank", "messageStandard": "pacs.008 (MT103 legacy)", "timing": "Minutes" },
+    { "id": "w4", "source": "swift", "target": "benebank", "type": "clearing", "rail": "SWIFT", "currency": "USD", "direction": "unidirectional", "ordinal": 4, "label": "MT103 (legacy) delivered (beneficiary bank waits for cover before crediting)", "timing": "Minutes" },
+    { "id": "w5", "source": "orderbank", "target": "sendcorr", "type": "clearing", "rail": "SWIFT", "currency": "USD", "direction": "unidirectional", "ordinal": 5, "label": "MT202 COV (legacy) cover payment instruction with underlying customer details", "messageStandard": "pacs.009 COV (MT202 COV legacy)", "timing": "Minutes" },
+    { "id": "w6", "source": "fed", "target": "sendcorr", "type": "funding", "rail": "Fedwire", "currency": "USD", "direction": "unidirectional", "ordinal": 6, "label": "Correspondent prefunds its CHIPS position from Fed master account", "timing": "Opening of CHIPS day" },
+    { "id": "w7", "source": "sendcorr", "target": "chips", "type": "settlement", "rail": "CHIPS", "currency": "USD", "direction": "unidirectional", "ordinal": 7, "label": "Debits ordering bank's nostro, releases payment into CHIPS", "timing": "Intraday, continuous netting" },
+    { "id": "w8", "source": "chips", "target": "recvcorr", "type": "settlement", "rail": "CHIPS", "currency": "USD", "direction": "unidirectional", "ordinal": 8, "label": "Payment settles finally on CHIPS to the receiver's correspondent", "timing": "Intraday" },
+    { "id": "w9", "source": "recvcorr", "target": "benebank", "type": "transfer", "rail": "Book transfer", "currency": "USD", "direction": "unidirectional", "ordinal": 9, "label": "Credits beneficiary bank's USD vostro account (lifting fee may apply)", "timing": "Same day or next business day" },
+    { "id": "w10", "source": "recvcorr", "target": "benebank", "type": "notification", "rail": "SWIFT", "currency": "USD", "direction": "unidirectional", "ordinal": 10, "label": "MT910 (legacy) confirmation of credit (cover received)", "messageStandard": "camt.054 (MT910 legacy)", "timing": "Minutes after posting" },
+    { "id": "w11", "source": "benebank", "target": "supplier", "type": "funding", "rail": "Local transfer", "currency": "USD", "direction": "unidirectional", "ordinal": 11, "label": "Matches MT103 (legacy) to cover, screens sanctions, credits supplier's account", "timing": "T+0 to T+2 depending on compliance review" },
+    { "id": "w12", "source": "benebank", "target": "swift", "type": "notification", "rail": "SWIFT gpi", "currency": "USD", "direction": "unidirectional", "ordinal": 12, "label": "gpi tracker status update: credited to beneficiary (ACCC)", "timing": "Real-time" },
+    { "id": "w13", "source": "swift", "target": "orderbank", "type": "notification", "rail": "SWIFT gpi", "currency": "USD", "direction": "unidirectional", "ordinal": 13, "label": "Confirmation relayed to ordering bank and importer", "timing": "Real-time" }
+  ]
+}

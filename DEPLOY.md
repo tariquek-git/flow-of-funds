@@ -5,7 +5,7 @@ is not connected to the Fintech North production deployment.
 
 ## Local setup
 
-Use Node.js 24 and pnpm 11.2.2, matching the CI example.
+Use Node.js 24 and pnpm 11.2.2, matching `.github/workflows/ci.yml`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -46,12 +46,12 @@ with relevant payments expertise and primary documentation.
 
 - Set `AI_PROVIDER=openai` and your own `OPENAI_API_KEY`, or explicitly configure
   another supported provider. Check available models in your provider account.
-- Configure a shared spend/rate-limit store (Supabase or Upstash/KV) before a
-  public live-key deployment. Read `.env.example` for the complete settings.
+- Configure a shared spend/rate-limit store (Postgres such as Neon, and Upstash
+  Redis) before a public live-key deployment. Read `.env.example` for the complete settings.
 - Set an application daily budget and provider-side spending controls. Run
   `pnpm eval:live` only when you intend to incur provider charges.
 - Set your own admin secret and configure any required database migrations;
-  see `supabase/README.md`. Never copy somebody else's hosted credentials.
+  see `db/README.md`. Never copy somebody else's hosted credentials.
 - Review privacy copy and logging behavior for your deployment. Keep private,
   personal, and client-identifying information out of example prompts.
 - Use `FOF_AI_GENERATION_ENABLED=0` to stop live AI generation while retaining

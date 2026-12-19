@@ -1,0 +1,43 @@
+-- Flow of Funds: OPTIONAL retention + least-privilege role (all commented)
+-- =====================================================================
+-- Nothing in this file executes. It is kept in the migration set so the
+-- decisions are version-controlled next to the schema. Running it is a no-op.
+--
+-- SUPERSEDED for retention by 0004_fof_retention.sql (owner chose 90 days;
+-- fof_purge_expired runs daily from /api/cron/retention). The notes below are
+-- kept for history only; do not uncomment them.
+-- =====================================================================
+
+
+-- ── A. Retention (ported from supabase 0004 Section B + 0006 note) ─────────────
+-- All of these tables grow without bound today.
+--
+-- 1. fof.rate_counters: rows are dead once their window lapses.
+--      delete from fof.rate_counters where reset_at < now();
+--
+-- 2. fof.events: telemetry only, e.g. 90 days.
+--      delete from fof.events where created_at < now() - interval '90 days';
+--
+-- 3. fof.conversations: feeds the admin drill-down, e.g. 180 days (export first).
+--      delete from fof.conversations where created_at < now() - interval '180 days';
+--
+-- 4. fof.daily_audits: suggested 90 days.
+--      delete from fof.daily_audits where created_at < now() - interval '90 days';
+--
+-- Scheduling options (pick one, only after choosing windows):
+--   - A Vercel Cron route that runs the deletes (works with scale-to-zero).
+--   - pg_cron, if enabled on the Neon project (check Neon's extension docs;
+--     jobs only run while the compute is awake). Example form, kept commented:
+--
+--      create extension if not exists pg_cron;
+--      select cron.schedule('fof-purge-rate-counters', '17 3 * * *',
+--        $$delete from fof.rate_counters where reset_at < now()$$);
+--      select cron.schedule('fof-purge-events', '23 3 * * *',
+--        $$delete from fof.events where created_at < now() - interval '90 days'$$);
+--      select cron.schedule('fof-purge-conversations', '29 3 * * *',
+--        $$delete from fof.conversations where created_at < now() - interval '180 days'$$);
+
+
+-- ── B. Least-privilege app role ───────────────────────────────────────────────
+-- Moved to the ready-to-run opt-in script db/least-privilege.sql (fof_app role
+-- with EXECUTE on the 13 functions only). See db/README.md.

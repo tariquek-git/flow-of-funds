@@ -37,6 +37,7 @@ export function flowToOps(flow: FlowOfFunds): FlowOp[] {
       op: "suggest_followups",
       followups: flow.suggestedFollowups.slice(0, 4).map((f) => ({
         prompt: f.prompt,
+        ...(f.label ? { label: f.label } : {}),
         rationale: f.rationale,
       })),
     });

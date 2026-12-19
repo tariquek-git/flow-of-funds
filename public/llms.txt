@@ -1,0 +1,13 @@
+# Flow of Funds
+
+> By Fintech North. Describe a payment in plain English and get an editable
+> flow-of-funds diagram: who is involved, where the money moves, where the
+> messages move, and when it settles. Typical flows, simplified; illustrative,
+> not financial, legal or compliance advice.
+
+- [Home](https://flows.fintechnorth.ca/): what the tool is and how to start.
+- [Studio](https://flows.fintechnorth.ca/studio): describe a payment and the
+  tool draws it live as a diagram you can edit.
+- [About](https://flows.fintechnorth.ca/about): who built this and why.
+
+Contact: hello@fintechnorth.ca

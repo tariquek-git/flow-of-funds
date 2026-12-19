@@ -13,7 +13,7 @@ hello@fintechnorth.ca.
   is wrong in a seed or the knowledge base, that's the most valuable thing you
   can flag. The project's integrity depends on every diagram being grounded in
   real mechanics, and no single person gets every rail right.
-- **Missing rails or regions** - see `docs/payment-schemes-global.md` for the
+- **Missing rails or regions** - see `src/lib/kb/knowledge.ts` (the knowledge base) for the
   full research catalog. If a rail there is flagged `authoritative` and we
   don't draw it yet, a seeded flow + sourced KB doc is a great PR.
 - **Documentation improvements** - `/learn` glossary entries, guide copy,
@@ -22,10 +22,6 @@ hello@fintechnorth.ca.
   screen reader support) that are genuinely hard to get right.
 
 ## What to avoid
-
-These guidelines concern contributions to this repository. You are welcome to
-fork it, change the design, and build something different under Apache-2.0.
-Use your own name and brand assets when publishing your version (see `NOTICE`).
 
 - Feature requests that turn this into a product rather than a community tool
   (accounts, billing, enterprise SSO, team workspaces).
@@ -43,6 +39,32 @@ Use your own name and brand assets when publishing your version (see `NOTICE`).
    flag it in the PR description rather than guessing. A cautious diagram is
    better than a confident wrong one.
 6. Branches from `main`, PRs target `main`.
+
+## Working agreement (people and AI sessions)
+
+These keep the repo from sprawling again. They apply to every contributor,
+including AI sessions working in parallel.
+
+- **One writer at a time** on `src/lib/agent/` and `src/lib/kb/`. Parallel
+  sessions are fine on disjoint directories.
+- **At most three open PRs.** Close anything older than seven days; the branch
+  stays, so it can be reopened. Merge `main` in before asking for review.
+- **No new work while a prompt or KB PR is open.** A prompt or KB change moves
+  the cache prefix and what the AI says.
+- **Say what a bug fix changes:** the prompt, a KB fact, or a deterministic fix
+  in code. A new regex-style fix needs a failing probe or check first.
+- **Checks go in the file for their subject.** Do not add a `check-*.ts` named
+  after a QA round or a date, and do not add tests that read source text. New
+  unit checks go in the matching module under `scripts/tests/`.
+- **Comments say why, once.** History belongs in git, not in dated comments.
+- **No new doc files.** Update `README.md`, `PRODUCT.md`, `DESIGN.md`,
+  `CONTRIBUTING.md` or the files in `docs/`.
+- **Prompt, KB or agent changes** re-run `pnpm eval:live -- --smoke` where a
+  provider key is available, and post the pass rate in the PR.
+- **The prompt-cache fingerprint** is `GOLDEN_BASE` in
+  `scripts/check-latency.ts` (tools plus base prompt). KB-only edits never
+  change it. Update it deliberately, with a dated note, when the prompt or
+  tool schemas change.
 
 ## Code of conduct
 
