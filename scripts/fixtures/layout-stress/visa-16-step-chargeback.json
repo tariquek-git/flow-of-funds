@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0",
+  "id": "stress-visa-16-step-chargeback",
+  "metadata": {
+    "title": "Visa card purchase with chargeback (16 steps)",
+    "description": "LAYOUT STRESS FIXTURE, not an accuracy reference (scripts/check-layout-v2.ts only; never shown to users or cited as a template). Synthetic AI-style flow: a Visa e-commerce purchase through a gateway, authorization, clearing, net settlement through VisaNet Settlement Service, then a cardholder dispute and chargeback.",
+    "jurisdiction": ["US"],
+    "primaryRails": ["Visa", "VisaNet", "Fedwire"],
+    "currencies": ["USD"],
+    "createdAt": "2026-09-25T00:00:00.000Z",
+    "updatedAt": "2026-09-25T00:00:00.000Z",
+    "source": "ai-generated"
+  },
+  "nodes": [
+    { "id": "cardholder", "type": "endpoint", "label": "Cardholder" },
+    { "id": "merchant", "type": "endpoint", "label": "Online merchant" },
+    { "id": "gateway", "type": "intermediary", "subtype": "payment gateway", "label": "Payment gateway (merchant's PSP)" },
+    { "id": "acquirer", "type": "institution", "subtype": "acquirer", "label": "Acquiring bank (merchant acquirer)" },
+    { "id": "visanet", "type": "intermediary", "subtype": "card network", "label": "Visa (VisaNet)" },
+    { "id": "issuer", "type": "institution", "subtype": "issuer", "label": "Cardholder's issuing bank" },
+    { "id": "vss", "type": "intermediary", "subtype": "settlement", "label": "VisaNet Settlement Service (VSS)" },
+    { "id": "settlebank", "type": "treasury", "subtype": "settlement bank", "label": "Visa settlement bank account" }
+  ],
+  "edges": [
+    { "id": "v1", "source": "cardholder", "target": "merchant", "type": "authorization", "rail": "Visa", "currency": "USD", "direction": "unidirectional", "ordinal": 1, "label": "Enters card details at checkout (card-not-present, 3-D Secure challenge)", "timing": "Instant" },
+    { "id": "v2", "source": "merchant", "target": "gateway", "type": "authorization", "rail": "Visa", "currency": "USD", "direction": "unidirectional", "ordinal": 2, "label": "Payment request with tokenized PAN", "timing": "Real-time (sub-second)" },
+    { "id": "v3", "source": "gateway", "target": "acquirer", "type": "authorization", "rail": "Visa", "currency": "USD", "direction": "unidirectional", "ordinal": 3, "label": "Authorization request (ISO 8583 0100)", "timing": "Real-time" },
+    { "id": "v4", "source": "acquirer", "target": "visanet", "type": "authorization", "rail": "VisaNet", "currency": "USD", "direction": "unidirectional", "ordinal": 4, "label": "Routes authorization to Visa network for issuer lookup", "timing": "Real-time" },
+    { "id": "v5", "source": "visanet", "target": "issuer", "type": "authorization", "rail": "VisaNet", "currency": "USD", "direction": "unidirectional", "ordinal": 5, "label": "Authorization request to issuer (fraud scoring, CVV2, AVS)", "timing": "Real-time" },
+    { "id": "v6", "source": "issuer", "target": "visanet", "type": "authorization", "layers": ["message", "money"], "rail": "VisaNet", "currency": "USD", "direction": "unidirectional", "ordinal": 6, "label": "Approves and places hold on cardholder's available credit", "timing": "Real-time" },
+    { "id": "v7", "source": "visanet", "target": "acquirer", "type": "authorization", "rail": "VisaNet", "currency": "USD", "direction": "unidirectional", "ordinal": 7, "label": "Authorization response (approval code 00)", "timing": "Real-time" },
+    { "id": "v8", "source": "acquirer", "target": "merchant", "type": "notification", "rail": "Visa", "currency": "USD", "direction": "unidirectional", "ordinal": 8, "label": "Approval returned to merchant; order confirmed", "timing": "Real-time" },
+    { "id": "v9", "source": "merchant", "target": "acquirer", "type": "clearing", "rail": "Visa", "currency": "USD", "direction": "unidirectional", "ordinal": 9, "label": "Capture and batch submission of cleared transactions at end of day", "timing": "End-of-day batch" },
+    { "id": "v10", "source": "acquirer", "target": "visanet", "type": "clearing", "rail": "VisaNet", "currency": "USD", "direction": "unidirectional", "ordinal": 10, "label": "Clearing records (BASE II) sent to Visa", "timing": "Daily clearing window" },
+    { "id": "v11", "source": "visanet", "target": "issuer", "type": "clearing", "rail": "VisaNet", "currency": "USD", "direction": "unidirectional", "ordinal": 11, "label": "Clearing records delivered to issuer; interchange calculated", "timing": "T+1" },
+    { "id": "v12", "source": "issuer", "target": "vss", "type": "settlement", "rail": "Fedwire", "currency": "USD", "direction": "unidirectional", "ordinal": 12, "label": "Issuer pays net settlement amount (net of interchange) to Visa settlement account", "timing": "T+1 via Fedwire" },
+    { "id": "v13", "source": "vss", "target": "settlebank", "type": "settlement", "rail": "Fedwire", "currency": "USD", "direction": "unidirectional", "ordinal": 13, "label": "Net positions settled through Visa's settlement bank", "timing": "T+1" },
+    { "id": "v14", "source": "settlebank", "target": "acquirer", "type": "funding", "rail": "Fedwire", "currency": "USD", "direction": "unidirectional", "ordinal": 14, "label": "Acquirer receives net settlement funds (interchange already deducted)", "timing": "T+1 to T+2" },
+    { "id": "v15", "source": "cardholder", "target": "issuer", "type": "chargeback", "layers": ["exception", "message"], "rail": "Visa", "currency": "USD", "direction": "unidirectional", "ordinal": 15, "label": "Cardholder disputes the charge (goods not received, reason code 13.1)", "timing": "Within 120 days of transaction" },
+    { "id": "v16", "source": "issuer", "target": "acquirer", "type": "chargeback", "rail": "VisaNet", "currency": "USD", "direction": "unidirectional", "ordinal": 16, "label": "Chargeback: funds debited from acquirer and returned to issuer via Visa Resolve Online", "timing": "Next settlement cycle after dispute is filed" }
+  ]
+}

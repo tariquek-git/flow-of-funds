@@ -1,12 +1,12 @@
 /**
  * The "this flow may be incomplete" caveat shown beneath a PRESENTABLE-but-partial
- * flow — single source shared by both providers so the OpenAI and Claude finalize
- * paths cannot drift.
+ * flow — single source for the finalize logic (it once lived in two provider
+ * adapters, since removed, and drifted).
  *
- * They DID drift: when claude.ts was rewritten to mirror openai.ts's graceful-
- * degrade, the hard-cut stop-reason check got folded into cutShort() (which is
+ * They DID drift: when a since-removed native Anthropic adapter was rewritten to
+ * mirror openai.ts's graceful-degrade, the hard-cut stop-reason check got folded into cutShort() (which is
  * gated by !structurallyComplete), so a hard `max_tokens` truncation on a
- * structurally-whole flow was silently presented as clean on the Claude path only —
+ * structurally-whole flow was silently presented as clean on that path only —
  * the exact dishonest-success case the degrade logic exists to prevent. An
  * adversarial verification pass caught it. Extracting the decision here (the same
  * move that deduped set_view into view.ts) makes that class of drift impossible and
@@ -50,10 +50,10 @@ export function truncationCaveat(i: CaveatInput): string | null {
   const hardCut = i.droppedOps > 0 || i.stopReasonCutShort;
   if (!(hardCut || (i.cutShort && !structurallyComplete))) return null;
   if (i.droppedOps > 0) {
-    return `⚠ ${i.droppedOps} leg${i.droppedOps === 1 ? "" : "s"} couldn't be drawn, so this flow may be incomplete — re-run or narrow the scope for the full picture.`;
+    return `⚠ ${i.droppedOps} leg${i.droppedOps === 1 ? "" : "s"} couldn't be drawn, so this flow may be incomplete. Re-run or narrow the scope for the full picture.`;
   }
   if (i.exhausted) {
-    return "⚠ This is a large flow and hit the build limit, so a few legs may be missing — re-run or narrow the scope to complete it.";
+    return "⚠ This is a large flow and hit the build limit, so a few legs may be missing. Re-run or narrow the scope to complete it.";
   }
-  return "⚠ The build stopped early, so this flow may be incomplete — re-run for the full picture.";
+  return "⚠ The build stopped early, so this flow may be incomplete. Re-run for the full picture.";
 }

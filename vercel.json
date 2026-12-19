@@ -10,12 +10,26 @@
     {
       "path": "/api/cron/daily-audit",
       "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/cron/retention",
+      "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/cron/daily-digest",
+      "schedule": "7 13 * * *"
     }
   ],
   "redirects": [
     {
       "source": "/:path*",
       "has": [{ "type": "host", "value": "flow.fintechnorth.ca" }],
+      "destination": "https://flows.fintechnorth.ca/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "fof-native.vercel.app" }],
       "destination": "https://flows.fintechnorth.ca/:path*",
       "permanent": true
     }

@@ -43,6 +43,10 @@ const COVERED: Record<string, string> = {
   GB: "the United Kingdom",
   IN: "India",
   BR: "Brazil",
+  // 2026-10-01: KB-backed domestic rails (philippines-instapay, australia-npp-becs, south-africa-rtc-payshap).
+  PH: "the Philippines",
+  AU: "Australia",
+  ZA: "South Africa",
 };
 const EU_SEPA = new Set([
   "AT", "BE", "HR", "CY", "EE", "FI", "FR", "DE", "GR", "IE", "IT", "LV", "LT",

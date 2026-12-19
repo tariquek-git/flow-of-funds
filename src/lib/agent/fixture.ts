@@ -1,23 +1,60 @@
-import { FLOW_CATALOG } from "@/lib/flows/catalog";
 import { flowToOps } from "@/lib/flows/toOps";
 import { applyOp, type FlowOp } from "@/lib/schema/ops";
 import { validateFlow } from "@/lib/schema/validate";
 import type { FlowOfFunds } from "@/lib/schema/flow";
-import { composeFlow } from "./composer";
+import { countryInText } from "@/lib/schema/countries";
+import { composeFlow, offlineUncoveredCorridor } from "./composer";
+import { isClearlyOffTopic, mentionsPayments } from "./signals";
 import type { AgentRequest, Emit } from "./types";
 
 /**
  * Offline provider. Active when no live-provider credential is configured (or
  * AI_PROVIDER=fixture). Generation composes from scenario archetypes (see
  * composer.ts); edits handle the common cases by hand. Everything streams
- * through the same SSE op protocol the Claude provider uses, so the product
+ * through the same SSE op protocol the live provider uses, so the product
  * experience is identical — just template-bounded instead of model-driven.
  */
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-const NO_KEY_HINT =
-  "\n\n(Offline demo mode — add an OpenAI API key to .env.local for fully custom generation and editing.)";
+/** Visitor-facing note appended to offline replies that couldn't do the job.
+    Plain language only: no setup instructions (those live in the README). */
+const OFFLINE_NOTE =
+  "\n\n(Live drawing isn't available right now, so only simple payments and edits work offline.)";
+
+/** Payments the offline composer can draw, named in the no-match reply.
+    Each phrase composes offline (scripts/test.ts checks it). */
+export const OFFLINE_DRAWABLE = [
+  "an Interac e-Transfer",
+  "a credit card payment at a store",
+  "a Canada to US wire with FX",
+  "ACH payroll",
+] as const;
+
+/** Offline reply when a generate prompt can't be composed. Plain text, no
+    chips: the visitor rephrases in the composer. A vague money ask, an
+    off-topic ask, and an uncovered corridor each get their own sentence. */
+export function offlineNoMatchReply(prompt: string): { text: string } {
+  if (isClearlyOffTopic(prompt)) {
+    return {
+      text: "That's not something we help with. We only draw payments: money movement, settlement, banking and the rules around them.",
+    };
+  }
+  if (offlineUncoveredCorridor(prompt)) {
+    return {
+      text: "That corridor isn't covered offline, so this won't be drawn as a Canada to US wire. Live drawing isn't available right now.",
+    };
+  }
+  const [a, b, c, d] = OFFLINE_DRAWABLE;
+  if (mentionsPayments(prompt)) {
+    return {
+      text: `Which payment do you mean? Offline I can draw ${a}, ${b}, ${c} or ${d}.`,
+    };
+  }
+  return {
+    text: `Live drawing isn't available right now, and offline I can only draw a few common payments: ${a}, ${b}, ${c} or ${d}. Ask for one of those, or try again later.`,
+  };
+}
 
 export async function runFixture(req: AgentRequest, emit: Emit): Promise<void> {
   switch (req.capability) {
@@ -66,28 +103,10 @@ async function streamFlow(flow: FlowOfFunds, emit: Emit): Promise<void> {
   }
 }
 
-export async function replaySeed(seedId: string, emit: Emit): Promise<void> {
-  const seed = FLOW_CATALOG[seedId];
-  if (!seed) {
-    await emit({ type: "error", message: `Unknown seed "${seedId}"` });
-    return;
-  }
-  await emit({
-    type: "text",
-    delta: seed.metadata.narrative ?? seed.metadata.description ?? "",
-  });
-  await streamFlow(seed, emit);
-}
-
 async function generate(req: AgentRequest, emit: Emit): Promise<void> {
   const composed = composeFlow(req.prompt);
   if (!composed) {
-    await emit({
-      type: "text",
-      delta:
-        "I couldn't map that question to one of the offline examples without guessing. Try a curated template below, or add the country and payment type if you know them." +
-        NO_KEY_HINT,
-    });
+    await emit({ type: "text", delta: offlineNoMatchReply(req.prompt).text });
     return;
   }
   await emit({ type: "text", delta: composed.intro });
@@ -97,7 +116,7 @@ async function generate(req: AgentRequest, emit: Emit): Promise<void> {
 async function edit(req: AgentRequest, emit: Emit): Promise<void> {
   const flow = req.currentFlow;
   if (!flow) {
-    await emit({ type: "text", delta: "There's no flow on the canvas yet — generate one first." });
+    await emit({ type: "text", delta: "There's no flow on the canvas yet. Generate one first." });
     return;
   }
 
@@ -212,7 +231,7 @@ async function edit(req: AgentRequest, emit: Emit): Promise<void> {
     type: "text",
     delta:
       'Offline edits I can apply: "rename X to Y", "remove X", "retitle it to …", "add a chargeback", "add a refund".' +
-      NO_KEY_HINT,
+      OFFLINE_NOTE,
   });
 }
 
@@ -227,7 +246,7 @@ async function explain(req: AgentRequest, emit: Emit): Promise<void> {
     if (node) {
       await emit({
         type: "text",
-        delta: `**${node.label}** is ${/^[aeiou]/i.test(node.subtype ?? node.type) ? "an" : "a"} ${node.subtype ?? node.type}${node.jurisdiction ? ` in ${node.jurisdiction === "CA" ? "Canada" : "the US"}` : ""}.${node.description ? ` ${node.description}` : ""}${node.license ? ` Role of record: ${node.license}.` : ""}${node.regulators?.length ? ` Oversight: ${node.regulators.join(", ")}.` : ""}`,
+        delta: `**${node.label}** is ${/^[aeiou]/i.test(node.subtype ?? node.type) ? "an" : "a"} ${node.subtype ?? node.type}${node.jurisdiction ? ` in ${node.jurisdiction === "US" ? "the US" : countryInText(node.jurisdiction)}` : ""}.${node.description ? ` ${node.description}` : ""}${node.license ? ` Role of record: ${node.license}.` : ""}${node.regulators?.length ? ` Oversight: ${node.regulators.join(", ")}.` : ""}`,
       });
       return;
     }
@@ -258,20 +277,20 @@ async function critique(req: AgentRequest, emit: Emit): Promise<void> {
   const notes: string[] = [];
   const hasSettlement = flow.edges.some((e) => e.type === "settlement");
   const hasTreasury = flow.nodes.some((n) => n.type === "treasury");
-  if (!hasSettlement) notes.push("No settlement leg — every money flow should show where value finally moves between institutions.");
-  if (!hasTreasury) notes.push("No treasury/settlement account node — consider showing where funds actually sit.");
+  if (!hasSettlement) notes.push("No settlement leg. Every money flow should show where value finally moves between institutions.");
+  if (!hasTreasury) notes.push("No treasury/settlement account node. Consider showing where funds actually sit.");
   const noOrdinal = flow.edges.filter((e) => !e.ordinal).length;
-  if (noOrdinal) notes.push(`${noOrdinal} edge(s) missing a sequence number — ordering helps a reader follow the flow.`);
+  if (noOrdinal) notes.push(`${noOrdinal} edge(s) missing a sequence number. Ordering helps a reader follow the flow.`);
   const hasException = flow.edges.some((e) => e.type === "chargeback" || e.type === "refund");
-  if (!hasException) notes.push("Happy path only — no refund/chargeback/return leg. Ask me to add one if it applies to this rail.");
+  if (!hasException) notes.push("Happy path only: no refund, chargeback, or return leg. Ask me to add one if it applies to this rail.");
   const danglingLanes = (flow.swimlanes ?? []).filter((l) => !flow.nodes.some((n) => n.swimlaneId === l.id));
   if (danglingLanes.length) notes.push(`${danglingLanes.length} declared lane(s) have no parties.`);
 
   await emit({
     type: "text",
     delta: notes.length
-      ? `Static checks (offline — a model critique needs an API key):\n\n${notes.map((n) => `• ${n}`).join("\n\n")}`
-      : "Static checks pass: settlement shown, sequence numbers present, lanes used. For a domain-judgment critique (correct rails, realistic timing), add an API key.",
+      ? `Static checks (a full review isn't available right now):\n\n${notes.map((n) => `• ${n}`).join("\n\n")}`
+      : "Static checks pass: settlement shown, sequence numbers present, lanes used. A full review of rails and timing isn't available right now.",
   });
 }
 

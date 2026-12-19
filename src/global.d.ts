@@ -11,5 +11,11 @@ declare global {
      * mount.
      */
     __fofHandoff?: { q: string | null; next: string | null; d: string | null };
+    /** Landing prompt typed before the page hydrated (LANDING_EARLY_KEYS). */
+    __fofLandingDraft?: string;
+    /** Enter was pressed in the landing prompt before the page hydrated. */
+    __fofLandingEnter?: boolean;
+    /** The landing page has hydrated; the early key script stands down. */
+    __fofLandingReady?: boolean;
   }
 }

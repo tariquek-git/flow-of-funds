@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BaseEdge,
   EdgeLabelRenderer,
@@ -10,58 +10,93 @@ import {
 } from "@xyflow/react";
 import type { FoFEdge } from "@/lib/schema/flow";
 import type { ElementProvenance } from "@/lib/export/exhibit";
+import { dotFill, edgeStyle, onEdgeColor, stepCueText } from "@/lib/diagram/edgeStyle";
+import { candidateTs, detourPath, parallelOffset, type LegRoute } from "@/lib/diagram/routing";
+import { useCanvasPrefs } from "@/lib/state/canvasPrefs";
 import { useLabelLayout } from "@/lib/state/labelLayout";
 import { useStudio } from "@/lib/state/store";
 import { ProvenanceMarker, provenanceAria } from "./ProvenanceMarker";
-import { edgeGlyphFor } from "./edgeGlyph";
+import { StepCue, edgeGlyphFor } from "./edgeGlyph";
+import { NotePin } from "./NotePin";
+import { SelectionToolbar } from "./SelectionToolbar";
+import { useLabelScale } from "./FloatingAt";
+import { shortTiming } from "@/lib/diagram/timingTags";
 
 /**
- * Custom edge with HTML labels. Two anti-clutter moves:
- *  1. Labels are placed at a point ALONG the actual rendered path (via
- *     getPointAtLength), spread by sequence number — instead of every label
- *     stacking at the geometric midpoint where edges cross.
- *  2. The detail dial changes what a label is: a numbered dot (overview),
- *     "N · Label" (standard), or label + rail/timing subline (full).
+ * Custom leg edge with progressive disclosure:
+ *  - At a glance each leg carries a small numbered DOT (its step). Filled for a
+ *    solid (value / instruction) leg, hollow for a message leg, matching the
+ *    dashed line. Provenance is in its accessible name and on the hover card.
+ *  - Hover (dot OR line), keyboard focus, or selection expands a card with the
+ *    full label, rail and timing (plus message standard at Technical detail).
+ *  - "Show labels" (canvas prefs) swaps every dot for the full text chip.
+ * Marker positions come from the global placement pass (state/labelLayout):
+ * each leg offers candidate points along its own path and the solver keeps
+ * every marker off the cards and off each other.
+ * Backward legs and legs that would cut through a card get their own lane
+ * (lib/diagram/routing); same-pair legs get a small parallel offset.
  */
 
-// Spread positions along the path, indexed by sequence number.
-const T_SPREAD = [0.5, 0.34, 0.66, 0.42, 0.58, 0.26, 0.74];
+// Preferred spot along the path, indexed by step number, so neighbouring legs
+// start from different points before the solver has to intervene.
+const T_SPREAD = [0.5, 0.36, 0.64, 0.44, 0.56, 0.3, 0.7];
 
-// Chip nudges work in flow units. 15 ≈ 11 CSS px at the ~0.73 fit zoom — a
-// conservative half-height for keeping a chip clear of lane gaps and node boxes.
-const CHIP_HALF_FLOW = 15;
+/** Leg label on the canvas: at most 24 characters, the full text on hover
+    (the chip's title) and in the inspector. */
+export function shortLabel(label: string, max = 24): string {
+  const t = label.trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+
+type EdgeData = FoFEdge & {
+  _dimmed?: boolean;
+  _route?: LegRoute;
+  _provenance?: ElementProvenance;
+  _from?: string;
+  _to?: string;
+  _notes?: number[];
+};
 
 export const FofEdgeView = memo(function FofEdgeView(props: EdgeProps) {
   const select = useStudio((s) => s.select);
   const detail = useStudio((s) => s.detail);
-  const data = props.data as unknown as FoFEdge | undefined;
+  const showLabels = useCanvasPrefs((s) => s.showLabels);
+  const timingOn = useStudio((s) => s.timing);
+  const labelScale = useLabelScale();
+  const lineHovered = useCanvasPrefs((s) => s.hoveredEdge === props.id);
+  const data = props.data as unknown as EdgeData | undefined;
   // Focus+context: a dimmed leg (outside the active lens / legend focus) fades to
-  // faint context and stops intercepting clicks, so the focused story stays the
-  // thing you read and tap. A selected leg always stays bright.
-  const dimmed = !!(props.data as { _dimmed?: boolean } | undefined)?._dimmed && !props.selected;
+  // faint context and stops intercepting clicks. A selected leg stays bright.
+  const dimmed = !!data?._dimmed && !props.selected;
+  const route = data?._route;
 
-  const [path, midX, midY] = getSmoothStepPath({
+  const pOff = parallelOffset(route);
+  const sy = props.sourceY + pOff;
+  const ty = props.targetY + pOff;
+  const [smoothPath, midX, midY] = getSmoothStepPath({
     sourceX: props.sourceX,
-    sourceY: props.sourceY,
+    sourceY: sy,
     sourcePosition: props.sourcePosition ?? Position.Right,
     targetX: props.targetX,
-    targetY: props.targetY,
+    targetY: ty,
     targetPosition: props.targetPosition ?? Position.Left,
     borderRadius: 8,
   });
+  const path =
+    route?.kind === "detour"
+      ? detourPath(props.sourceX, props.sourceY, props.targetX, props.targetY, route)
+      : smoothPath;
 
   const ordinal = data?.ordinal ?? 0;
+  const label = data ? (data.label ?? data.type) : "";
 
-  const [ptRaw, setPtRaw] = useState<{ x: number; y: number } | null>(null);
-
+  // Candidate marker centres sampled along the rendered path (flow units).
+  const [cands, setCands] = useState<Array<{ x: number; y: number }>>([]);
   useLayoutEffect(() => {
     const el = document.querySelector<SVGPathElement>(
       `.react-flow__edge[data-id="${props.id}"] path.react-flow__edge-path`,
     );
-    if (!el) {
-      setPtRaw(null);
-      return;
-    }
+    if (!el) return;
     try {
       const total = el.getTotalLength();
       const group = el.closest<SVGGElement>(".react-flow__edge");
@@ -69,111 +104,94 @@ export const FofEdgeView = memo(function FofEdgeView(props: EdgeProps) {
         group.style.setProperty("--leg-len", String(Math.ceil(total)));
         group.style.setProperty("--leg-delay", `${Math.min(ordinal, 12) * 90}ms`);
       }
-      const dy = Math.abs(props.targetY - props.sourceY);
+      const dy = Math.abs(ty - sy);
       const dx = Math.abs(props.targetX - props.sourceX);
-      const t = dy > dx * 1.5 ? 0.5 : T_SPREAD[ordinal % T_SPREAD.length];
-      const p = el.getPointAtLength(total * t);
-      setPtRaw({ x: p.x, y: p.y });
+      const pref =
+        route?.kind === "detour" || dy > dx * 1.5 ? 0.5 : T_SPREAD[ordinal % T_SPREAD.length];
+      const next = candidateTs(pref).map((t) => {
+        const p = el.getPointAtLength(total * t);
+        return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 };
+      });
+      setCands((prev) =>
+        prev.length === next.length && prev.every((p, i) => p.x === next[i].x && p.y === next[i].y)
+          ? prev
+          : next,
+      );
     } catch {
-      setPtRaw(null);
+      // getTotalLength can throw on a detached path; keep the last candidates.
     }
-  }, [path, props.id, ordinal, props.sourceY, props.targetY, props.sourceX, props.targetX]);
+  }, [path, props.id, ordinal, route, sy, ty, props.sourceX, props.targetX]);
 
-  // Chip placement nudges in the render phase — pure, no DOM access, immune to
-  // fitView timing. FlowCanvas injects the lane bands and the party-node boxes
-  // (flow coords) into edge data, so this needs no ReactFlow store access.
-  const pt = useMemo(() => {
-    if (!ptRaw) return ptRaw;
-    const bands =
-      (data as { _bandBounds?: Array<{ top: number; bottom: number }> } | undefined)?._bandBounds ??
-      [];
-    const boxes =
-      (
-        data as
-          | { _nodeBoxes?: Array<{ top: number; bottom: number; left: number; right: number }> }
-          | undefined
-      )?._nodeBoxes ?? [];
-    let finalY = ptRaw.y;
-    // 1) Inter-lane gap nudge: keep a chip out of the empty gaps between bands.
-    for (let i = 0; i < bands.length - 1; i++) {
-      const gapTop = bands[i].bottom;
-      const gapBottom = bands[i + 1].top;
-      if (ptRaw.y + CHIP_HALF_FLOW > gapTop && ptRaw.y - CHIP_HALF_FLOW < gapBottom) {
-        finalY = gapBottom + CHIP_HALF_FLOW + 2;
-        break;
-      }
-    }
-    // 2) Node-box nudge: same-lane horizontal legs land on the node row, where a
-    //    wide chip bleeds across the node boxes. If the chip overlaps a node, drop
-    //    it just below into the lane's empty lower padding, clearing the node text.
-    if (boxes.length) {
-      const lbl = data ? (data.label ?? data.type ?? "") : "";
-      // est. chip half-width in flow units (px / ~0.73 fit zoom), capped at max-w.
-      const halfW = Math.min(210, 34 + lbl.length * 6) / 2 / 0.73;
-      for (const nb of boxes) {
-        const xOver = ptRaw.x + halfW > nb.left && ptRaw.x - halfW < nb.right;
-        const yOver = finalY + CHIP_HALF_FLOW > nb.top && finalY - CHIP_HALF_FLOW < nb.bottom;
-        if (xOver && yOver) {
-          finalY = nb.bottom + CHIP_HALF_FLOW + 2;
-          break;
-        }
-      }
-    }
-    return { x: ptRaw.x, y: finalY };
-  }, [ptRaw, data]);
+  const markerRef = useRef<HTMLButtonElement>(null);
+  const placed = useLabelLayout((s) => s.pos[props.id]);
+  const x = placed?.x ?? cands[0]?.x ?? midX;
+  const y = placed?.y ?? cands[0]?.y ?? midY;
 
-  // Chips portal outside the edge <g> (EdgeLabelRenderer), so the cascade var
-  // can't inherit — set the matching delay inline on each chip.
-  const chipDelay = { ["--leg-delay" as string]: `${Math.min(ordinal, 12) * 90}ms` } as React.CSSProperties;
-
-  // Global label collision pass: report this chip's BASE rect (post node/gap nudge)
-  // and read back a vertical offset that de-overlaps it from other labels. dy only
-  // shifts the rendered transform, never the reported base — so there is no loop.
-  const chipRef = useRef<HTMLButtonElement>(null);
-  const labelDY = useLabelLayout((s) => s.dy[props.id] ?? 0);
-  const baseX = pt?.x ?? midX;
-  const baseY = pt?.y ?? midY;
-  const x = baseX;
-  const y = baseY + labelDY;
-  const stroke = (props.style?.stroke as string) ?? "#8a857c";
-  const label = data ? (data.label ?? data.type) : "";
-  // Activity glyph — a non-colour channel for WHAT the leg does, redundant with
-  // the edge colour so it reads in greyscale / under colour-blindness (where the
-  // warm palette collapses). Charcoal, so it stays legible on the white chip
-  // regardless of the leg's own colour.
-  const Glyph = data ? edgeGlyphFor(data.type) : null;
-  // Per-element provenance, precomputed in FlowCanvas (no per-render DOM query).
-  const provenance = (props.data as { _provenance?: ElementProvenance } | undefined)?._provenance;
-
-  // Report base rect + measured size to the collision store when placement or size
-  // changes; remove on unmount or when this edge has no chip.
+  // Report this marker to the global placement pass whenever its path or its
+  // rendered size changes (dot vs chip, detail subline). Size is read unscaled
+  // (offsetWidth), which is flow units inside the viewport transform.
   useEffect(() => {
-    const el = chipRef.current;
-    if (!label || !el || !el.offsetWidth) {
-      useLabelLayout.getState().removeRect(props.id);
+    const el = markerRef.current;
+    if (!label || !el || !el.offsetWidth || !cands.length) {
+      useLabelLayout.getState().removeLabel(props.id);
       return;
     }
-    useLabelLayout
-      .getState()
-      .reportRect(props.id, { x: baseX, y: baseY, w: el.offsetWidth, h: el.offsetHeight });
-    return () => useLabelLayout.getState().removeRect(props.id);
-  }, [props.id, label, baseX, baseY, detail]);
-  const tooltip = data
-    ? `${data.ordinal ? `${data.ordinal}. ` : ""}${label} · ${data.type} · ${data.rail} · ${data.currency}${data.timing ? ` · ${data.timing}` : ""}${data.messageStandard ? ` · ${data.messageStandard}` : ""}`
-    : "";
+    useLabelLayout.getState().reportLabel(props.id, {
+      order: ordinal || 999,
+      cands,
+      w: el.offsetWidth + (showLabels ? 0 : 4), // dots: a little breathing room
+      h: el.offsetHeight + (showLabels ? 0 : 4),
+      offPath: showLabels,
+    });
+  }, [props.id, label, cands, ordinal, showLabels, detail]);
+  useEffect(() => () => useLabelLayout.getState().removeLabel(props.id), [props.id]);
+
+  const [hover, setHover] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const expanded = !showLabels && !dimmed && !props.selected && (hover || focused || lineHovered);
+
+  const stroke = (props.style?.stroke as string) ?? "var(--msg)";
+  // Same classification as the stroke (buildEdges): hollow dot = message only.
+  const message = data ? edgeStyle(data).message : false;
+  const Glyph = data ? edgeGlyphFor(data) : null;
+  const provenance = data?._provenance;
+  const chipDelay = { ["--leg-delay" as string]: `${Math.min(ordinal, 12) * 90}ms` } as React.CSSProperties;
+
+  const rail = data ? [data.rail, data.timing].filter(Boolean).join(" · ") : "";
   const subline =
-    detail === "full" && data
+    data && detail === "full"
       ? [data.rail, data.timing, data.messageStandard].filter(Boolean).join(" · ")
-      : "";
+      : rail;
+  const route_ = data?._from && data?._to ? `${data._from} → ${data._to}` : "";
+  const tooltip = data
+    ? `${data.ordinal ? `${stepCueText(data, data.ordinal)}: ` : ""}${label}${route_ ? `, ${route_}` : ""} · ${data.type} · ${data.rail} · ${data.currency}${data.timing ? ` · ${data.timing}` : ""}${data.messageStandard ? ` · ${data.messageStandard}` : ""}`
+    : "";
+  const aria = `${tooltip ? `About this step. ${tooltip}` : `About step ${props.id}`}${
+    provenance ? `. ${provenanceAria(provenance)}` : ""
+  }`;
 
   const onSelect = (e: React.MouseEvent) => {
     e.stopPropagation();
-    // Mirror the canvas's onEdgeClick guard: a dimmed leg is context, not a
-    // target — pointer-events already blocks the mouse, this blocks Enter/Space
-    // on a keyboard-focused chip.
+    // A dimmed leg is context, not a target: pointer-events already blocks the
+    // mouse, this blocks Enter/Space on a keyboard-focused marker.
     if (dimmed) return;
     select({ kind: "edge", id: props.id });
   };
+
+  const common = {
+    ref: markerRef,
+    "data-edge-id": props.id,
+    "data-dimmed": dimmed ? "1" : undefined,
+    onClick: onSelect,
+    onMouseEnter: () => setHover(true),
+    onMouseLeave: () => setHover(false),
+    onFocus: () => setFocused(true),
+    onBlur: () => setFocused(false),
+    "aria-label": aria,
+    "aria-pressed": !!props.selected,
+    tabIndex: dimmed ? -1 : undefined,
+  };
+  const dimStyle = dimmed ? { opacity: 0.2, pointerEvents: "none" as const } : {};
 
   return (
     <>
@@ -182,73 +200,135 @@ export const FofEdgeView = memo(function FofEdgeView(props: EdgeProps) {
         path={path}
         markerEnd={props.markerEnd}
         markerStart={props.markerStart}
+        interactionWidth={16}
         style={{
           ...props.style,
-          ...(props.selected
-            ? { strokeWidth: ((props.style?.strokeWidth as number) ?? 2) + 1.2 }
+          ...(props.selected || expanded
+            ? { strokeWidth: ((props.style?.strokeWidth as number) ?? 1.5) + 0.75 }
             : {}),
         }}
       />
-      {label && (
+      {/* Keep inactive paths for context without the faded label clutter. */}
+      {label && !dimmed && (
         <EdgeLabelRenderer>
-          {/* One chip, one shape: the canvas only renders at Detailed/Expert
-              (Simple is the StoryStrip, which draws its own step cards). */}
-          <button
-              ref={chipRef}
-              data-edge-id={props.id}
-              onClick={onSelect}
-              aria-label={`${tooltip ? `Edit leg ${tooltip}` : `Edit leg ${props.id}`}${
-                provenance ? `. ${provenanceAria(provenance)}` : ""
-              }`}
-              aria-pressed={props.selected}
-              tabIndex={dimmed ? -1 : undefined}
-              title={tooltip}
-              className={`fof-leg-chip pointer-events-auto absolute flex max-w-[220px] items-center gap-1.5 rounded-md border bg-white/95 py-1 pl-1.5 pr-2 text-left leading-tight shadow-sm backdrop-blur-[1px] transition-shadow cursor-pointer hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1c1c1c]/50 ${
-                props.selected ? "ring-2" : ""
+          {showLabels ? (
+            <button
+              {...common}
+              title={provenance ? `${tooltip}. ${provenanceAria(provenance)}` : tooltip}
+              className={`fof-leg-chip pointer-events-auto absolute flex items-center gap-1.5 rounded-full border bg-[var(--surface)]/95 py-0.5 pl-0.5 pr-2 text-left leading-tight cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50 ${
+                props.selected ? "ring-[1.5px]" : ""
               }`}
               style={{
                 transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`,
-                borderColor: props.selected ? stroke : "#e4dfd2",
+                borderColor: props.selected ? stroke : "var(--label-line)",
                 ...chipDelay,
-                ...(dimmed ? { opacity: 0.2, pointerEvents: "none" as const } : {}),
-                ...(props.selected
-                  ? ({ "--tw-ring-color": stroke } as React.CSSProperties)
-                  : {}),
+                ...dimStyle,
+                ...(props.selected ? ({ "--tw-ring-color": stroke } as React.CSSProperties) : {}),
               }}
             >
               {data?.ordinal != null && (
-                <span
-                  className="grid h-[16px] min-w-[16px] shrink-0 place-items-center rounded px-0.5 text-[10.5px] font-bold tabular-nums text-white"
-                  style={{ background: stroke }}
-                >
-                  {data.ordinal}
+                <span className="inline-flex shrink-0 items-center gap-[3px]">
+                  {/* Number alone in its circle, type cue after it, muted, so
+                      a "%" cue never reads as part of the number. */}
+                  <span
+                    className="inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-[3px] text-[9.5px] font-semibold tabular-nums"
+                    style={
+                      message
+                        ? { border: `1px dashed ${stroke}`, color: "var(--ink-2)" }
+                        : { background: dotFill(stroke), color: onEdgeColor(stroke) }
+                    }
+                  >
+                    {data.ordinal}
+                  </span>
+                  <span className="inline-flex text-[var(--mute)]">
+                    <StepCue kind={edgeStyle(data).kind} size={7} />
+                  </span>
                 </span>
-              )}
-              {Glyph && (
-                <Glyph size={14} strokeWidth={2.2} aria-hidden className="shrink-0 text-slate-700" />
-              )}
-              {provenance && (
-                // Seal (verified) / book (kb-grounded) / sparkle (inferred) sits
-                // next to the ordinal; confidence text only at full detail (keeps
-                // standard chips clean).
-                <ProvenanceMarker
-                  provenance={provenance}
-                  size={12}
-                  withConfidence={detail === "full"}
-                  className="shrink-0"
-                />
               )}
               <span className="min-w-0">
-                <span className="block truncate text-[11.5px] font-semibold text-slate-800">
-                  {label}
-                </span>
-                {subline && (
-                  <span className="block truncate text-[9.5px] font-medium text-slate-500">
-                    {subline}
-                  </span>
+                <span className="block whitespace-nowrap text-[11px] font-medium text-[var(--ink)]">{shortLabel(label)}</span>
+                {detail === "full" && subline && (
+                  <span className="block truncate text-[9.5px] font-medium text-[var(--mute)]">{subline}</span>
                 )}
               </span>
             </button>
+          ) : (
+            <>
+              <button
+                {...common}
+                aria-describedby={expanded ? `leg-pop-${props.id}` : undefined}
+                className={`fof-leg-dot pointer-events-auto absolute grid h-[20px] min-w-[20px] cursor-pointer place-items-center rounded-full border px-[3px] text-[10.5px] font-semibold tabular-nums leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]/50 focus-visible:ring-offset-1 ${
+                  props.selected ? "ring-[1.5px] ring-offset-1" : ""
+                }`}
+                style={{
+                  transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`,
+                  borderColor: message ? stroke : dotFill(stroke),
+                  // Filled = a solid leg (value or instruction), hollow = a
+                  // message leg: the dot repeats the line's solid/dashed code.
+                  background: message ? "var(--label-bg)" : dotFill(stroke),
+                  color: message ? "var(--ink-2)" : onEdgeColor(stroke),
+                  ...(message ? { borderStyle: "dashed" } : {}),
+                  ...chipDelay,
+                  ...dimStyle,
+                  ...(props.selected ? ({ "--tw-ring-color": stroke } as React.CSSProperties) : {}),
+                }}
+              >
+                {data?.ordinal != null ? (
+                  data.ordinal
+                ) : Glyph ? (
+                  <Glyph size={12} strokeWidth={2.4} aria-hidden />
+                ) : null}
+              </button>
+              {expanded && (
+                <div
+                  id={`leg-pop-${props.id}`}
+                  role="tooltip"
+                  className="fof-leg-pop pointer-events-none absolute z-[1000] w-max max-w-[260px] rounded-md border border-[var(--line)] bg-[var(--surface)] px-2.5 py-1.5 text-left leading-tight shadow-[var(--shadow-md)]"
+                  style={{
+                    transform: `translate(-50%, calc(-100% - 14px)) translate(${x}px, ${y}px)`,
+                  }}
+                >
+                  <span className="flex items-center gap-1.5">
+                    {Glyph && <Glyph size={13} strokeWidth={2.2} aria-hidden className="shrink-0 text-[var(--ink-2)]" />}
+                    <span className="text-[12px] font-semibold text-[var(--ink)]">
+                      {data?.ordinal != null && <span className="tabular-nums">{data.ordinal}. </span>}
+                      {label}
+                    </span>
+                    {provenance && (
+                      <ProvenanceMarker
+                        provenance={provenance}
+                        size={11}
+                        withConfidence={detail === "full"}
+                        className="shrink-0"
+                      />
+                    )}
+                  </span>
+                  {route_ && <span className="mt-0.5 block text-[10.5px] font-medium text-[var(--mute)]">{route_}</span>}
+                  {subline && <span className="mt-0.5 block text-[10.5px] font-medium text-[var(--mute)]">{subline}</span>}
+                </div>
+              )}
+            </>
+          )}
+          {props.selected && <SelectionToolbar target={{ kind: "edge", id: props.id }} anchor={markerRef} />}
+          {/* Timing layer: the leg's own timing text, shortened, under its
+              marker. Full text on hover. Hidden for dimmed legs. */}
+          {timingOn && !dimmed && shortTiming(data?.timing) && (
+            <span
+              data-timing-tag={props.id}
+              title={data?.timing}
+              className="pointer-events-auto absolute whitespace-nowrap rounded-[3px] border border-[var(--line)] bg-[var(--surface)] px-1 py-px font-[family-name:var(--num)] tabular-nums text-[9.5px] leading-[13px] text-[var(--ink-2)] [[data-exporting]_&]:hidden"
+              style={{ transform: `translate(${x}px, ${y + (showLabels ? 14 : 13) * labelScale}px) translate(-50%, 0) scale(${labelScale})`, transformOrigin: "top center", left: 0, top: 0 }}
+            >
+              {shortTiming(data?.timing)}
+            </span>
+          )}
+          {data?._notes?.map((n, i) => (
+            <NotePin
+              key={n}
+              n={n}
+              style={{ transform: `translate(${x + (12 + i * 19) * labelScale}px, ${y - 22 * labelScale}px)`, left: 0, top: 0 }}
+            />
+          ))}
         </EdgeLabelRenderer>
       )}
     </>

@@ -1,0 +1,160 @@
+/*
+ * Shared site header (look v2), used by the landing and every standalone page
+ * (about, privacy, terms, unlock, share, 404). The same lockup as the studio
+ * top bar: the full-colour constellation, FLOW OF FUNDS | FINTECH NORTH, then
+ * the nav and the sun/moon theme toggle. White with a hairline in the light
+ * theme, charcoal in dark (the --chrome-* tokens flip in globals.css).
+ */
+
+.fl-header {
+  --fl-gutter: clamp(16px, 4vw, 48px);
+  --fl-max: 1200px;
+
+  box-sizing: border-box;
+  width: 100%;
+  background: var(--chrome-0);
+  border-bottom: 1px solid var(--chrome-line);
+  color: var(--chrome-text);
+  font-family: var(--font);
+}
+
+.fl-header-in {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--fl-max);
+  min-height: 56px;
+  margin: 0 auto;
+  padding: 6px var(--fl-gutter);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.fl-header *,
+.fl-header *::before,
+.fl-header *::after {
+  box-sizing: border-box;
+}
+
+.fl-header a {
+  color: inherit;
+}
+
+.fl-header :focus-visible {
+  outline: 2px solid var(--chrome-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.fl-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  text-decoration: none;
+}
+
+.fl-lockup-mark {
+  flex: none;
+}
+
+.fl-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fl-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--chrome-text-2);
+  font-size: 0.875rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.fl-nav a:hover {
+  color: var(--chrome-text);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.fl-nav-studio-short {
+  display: none;
+}
+
+.fl-nav .fl-theme {
+  margin-left: 8px;
+}
+
+@media (max-width: 640px) {
+  .fl-header-in {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    gap: 8px;
+  }
+
+  .fl-nav a {
+    padding: 0 8px;
+  }
+
+  /* Room for the theme switch's 44px hit area (globals.css), which reaches
+     14px past the pill, so it never overlaps the Studio link. */
+  .fl-nav .fl-theme {
+    margin-left: 8px;
+  }
+}
+
+@media (max-width: 420px) {
+  .fl-nav-studio-long {
+    display: none;
+  }
+
+  .fl-nav-studio-short {
+    display: inline;
+  }
+}
+
+@media (max-width: 360px) {
+  .fl-header {
+    --fl-gutter: 12px;
+  }
+
+  /* 320px: the home link and the Studio link keep 24px+ between their boxes
+     even beside a desktop scrollbar (2026-10-03 QA measured 12.6px at a
+     312px layout width). Scoped to the site header, never the studio top
+     bar's wordmark. The constellation is 2px smaller and the wordmark
+     tracks a little tighter and drops its trailing letter-space, so the
+     home link's box ends at the last letter. */
+  .fl-lockup {
+    gap: 8px;
+  }
+
+  .fl-lockup-mark {
+    width: 26px;
+    height: 26px;
+  }
+
+  .fl-header .fn-wm-a {
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    margin-right: -0.1em;
+  }
+
+  /* "Studio" is a 44x44 target centred on its word, no wider. */
+  .fl-nav a {
+    justify-content: center;
+    min-width: 44px;
+    padding: 0;
+  }
+
+  /* The theme switch's hit area reaches 10px left of the pill (globals.css),
+     so the 4px nav gap plus this 7px margin keeps it off the Studio link. */
+  .fl-nav .fl-theme {
+    margin-left: 7px;
+  }
+}

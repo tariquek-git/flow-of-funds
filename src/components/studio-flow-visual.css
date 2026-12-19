@@ -1,0 +1,49 @@
+.fof-launch-header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding-inline: clamp(20px, 4vw, 48px);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.fof-launch-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.fof-launch-brand:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* The empty studio's motif (MoneyConstellation, internals in
+   money-constellation.css): the landing's constellation and coin at 160px,
+   where its role labels still read; 120px with the labels dropped on short
+   screens, so the prompt stays reachable. */
+.fof-launch { display: block; }
+.fof-launch > div { margin: 0 auto; }
+
+.fof-launch-art {
+  width: 160px;
+  aspect-ratio: 10 / 9;
+  margin: 16px auto 14px;
+  transform: rotate(-15deg);
+  --mc-lab: 9px;
+}
+
+@media (max-height: 750px) and (min-width: 641px) {
+  .fof-launch-art { width: 120px; margin-bottom: 8px; }
+}
+
+/* Theme toggle sits at the right of the empty studio's header, as on the other pages. */
+.fof-launch-header .fs-theme {
+  margin-left: auto;
+}

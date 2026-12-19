@@ -19,8 +19,9 @@
  * caps the decoded size (decompression-bomb guard), and only returns a flow that
  * passes the real schema validator — anything else is `null`.
  */
-import { validateFlow } from "./schema/validate";
+import { validateRequestFlow } from "./schema/validate";
 import type { FlowOfFunds } from "./schema/flow";
+import { sanitizeSharedProvenance } from "./trust/sharedProvenance";
 
 const MAGIC_GZIP = 0x01;
 const MAGIC_RAW = 0x00;
@@ -28,7 +29,12 @@ const MAGIC_RAW = 0x00;
 // Hard ceiling on the decoded JSON byte length. A real flow is a few KB; this
 // is generous headroom while still refusing a hostile hash that decompresses to
 // something enormous (a decompression bomb) before we ever hand it to JSON.parse.
-const MAX_DECODED_BYTES = 256 * 1024;
+export const MAX_DECODED_BYTES = 256 * 1024;
+
+// Review L2: refuse an implausibly long hash before decoding at all. A 60 KB
+// flow (the API's request ceiling) gzips to well under this; /studio#f=
+// fragments otherwise have no length limit.
+export const MAX_HASH_CHARS = 48 * 1024;
 
 // ---------------------------------------------------------------------------
 // base64url <-> bytes (no '+' '/' '=', so the string is safe raw in a URL)
@@ -97,8 +103,44 @@ function gzip(input: Uint8Array): Promise<Uint8Array> {
   return pipeThrough(input, new CompressionStream("gzip"));
 }
 
-function gunzip(input: Uint8Array): Promise<Uint8Array> {
-  return pipeThrough(input, new DecompressionStream("gzip"));
+/**
+ * gunzip with the size cap enforced DURING decompression (review L2): the
+ * output is read chunk by chunk and the stream is cancelled the moment it
+ * passes `maxBytes`, so a bomb never inflates to GBs in memory. Returns null
+ * when the cap is exceeded.
+ */
+async function gunzipCapped(input: Uint8Array, maxBytes: number): Promise<Uint8Array | null> {
+  const stream = new DecompressionStream("gzip");
+  const writer = stream.writable.getWriter();
+  const pump = writer
+    .write(input as BufferSource)
+    .then(() => writer.close())
+    .catch(() => {});
+  const reader = stream.readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        await writer.abort().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    await pump;
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +175,7 @@ export async function encodeFlowToHash(flow: FlowOfFunds): Promise<string> {
 export async function decodeHashToFlow(hash: string): Promise<FlowOfFunds | null> {
   try {
     if (typeof hash !== "string" || hash.length === 0) return null;
+    if (hash.length > MAX_HASH_CHARS) return null;
 
     const bytes = base64UrlToBytes(hash);
     if (bytes.length < 2) return null; // need at least a magic byte + 1 byte body
@@ -143,7 +186,9 @@ export async function decodeHashToFlow(hash: string): Promise<FlowOfFunds | null
     let json: Uint8Array;
     if (magic === MAGIC_GZIP) {
       if (!hasCompression()) return null;
-      json = await gunzip(body);
+      const out = await gunzipCapped(body, MAX_DECODED_BYTES);
+      if (!out) return null;
+      json = out;
     } else if (magic === MAGIC_RAW) {
       json = body;
     } else {
@@ -156,9 +201,11 @@ export async function decodeHashToFlow(hash: string): Promise<FlowOfFunds | null
     const text = new TextDecoder().decode(json);
     const candidate: unknown = JSON.parse(text);
 
-    const result = validateFlow(candidate);
+    // Request-boundary bounds too (same as /api/agent), then strip any
+    // curated/verified provenance the payload can't back up (review M7).
+    const result = validateRequestFlow(candidate);
     if (!result.ok) return null;
-    return result.flow;
+    return sanitizeSharedProvenance(result.flow);
   } catch {
     // Bad base64, bad gzip, non-JSON, anything — a share link must fail closed.
     return null;

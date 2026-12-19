@@ -1,35 +1,112 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Check, Link2 } from "lucide-react";
-import { track, trackFirstPostFlowAction } from "@/lib/analytics";
+import { track } from "@/lib/analytics";
 import { encodeFlowToHash } from "@/lib/share";
+import { shareIdForUrl, shareLinkMethod } from "@/lib/share-ref";
+import { layoutShareQuery } from "@/lib/diagram/layoutFlag";
+import { shareEmailDraft } from "@/lib/colophon";
 import { useStudio } from "@/lib/state/store";
+import type { FlowOfFunds } from "@/lib/schema/flow";
 
 /**
- * Self-contained "Copy link" share control for the studio toolbar.
+ * "Copy link" as a Save & share menu row.
  *
- * Copies a URL that reproduces the EXACT current flow with zero backend and
- * zero AI — the whole flow is serialized into a url-safe hash (encodeFlowToHash,
- * built in parallel) and dropped onto `/share/<hash>`. That route server-renders a
- * per-flow social preview (title + rails + OG image) and hands off to the live
- * studio via `/studio#f=<hash>`, so a pasted link unfurls as THIS diagram instead
- * of a generic card. Anyone who opens it rehydrates the same flow client-side.
+ * Preferred link: a short /s/<id> (about 40 characters, fine on LinkedIn). The
+ * flow is POSTed to /api/share, which validates it and stores it for 90 days.
+ * If that is unavailable (no database, rate limit, offline) we fall back to the
+ * old self-contained /share/<hash> link, so the button always yields a link that
+ * opens this exact flow. Both routes server-render a per-flow preview and hand
+ * off to the live studio.
  *
- * Visually matches the Studio header actions — white pill with
- * a hairline #e4dfd2 border, charcoal #1c1c1c label, warm muted icon, crimson
- * #C41E3A on hover. Disabled (and a no-op) until there's a flow on the canvas.
+ * Confirmation: the row itself flips to "Link copied", a toast repeats it (the
+ * popover can close or sit off-screen on a phone), and an always-mounted polite
+ * live region announces it to screen readers.
  *
  * All window/navigator/clipboard access lives inside the click handler so the
- * component is SSR-safe. The integrator mounts this anywhere in the toolbar; it
- * makes no assumptions about parent layout.
+ * component is SSR-safe.
  */
 
-type ShareState = "idle" | "copied" | "error";
+type ShareState = "idle" | "working" | "copied" | "error";
 
-export function ShareMenu({ compact = false }: { compact?: boolean } = {}) {
+/** A clipboard write that never settles (an in-app browser can leave the
+ *  permission pending; live QA 2026-10-02 saw "Making link…" and no toast)
+ *  must not leave the row stuck: after `ms` it counts as not written. */
+function settleWithin<T>(p: Promise<T>, ms: number, fallback: () => T): Promise<T> {
+  return Promise.race([p, new Promise<T>((resolve, reject) => setTimeout(() => {
+    try {
+      resolve(fallback());
+    } catch (e) {
+      reject(e);
+    }
+  }, ms))]);
+}
+
+/** Ask the server for a short link; null when it can't make one. */
+async function shortShareUrl(flow: FlowOfFunds): Promise<string | null> {
+  try {
+    const res = await fetch("/api/share", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ flow }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { path?: unknown };
+    return typeof data.path === "string" && /^\/s\/[A-Za-z0-9]{10}$/.test(data.path)
+      ? `${window.location.origin}${data.path}`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function shareUrl(flow: FlowOfFunds): Promise<string> {
+  const query = layoutShareQuery();
+  const short = await shortShareUrl(flow);
+  return short
+    ? `${short}${query}`
+    : `${window.location.origin}/share/${await encodeFlowToHash(flow)}${query}`;
+}
+
+export function EmailLinkMenuItem() {
   const flow = useStudio((s) => s.flow);
+  const flashToast = useStudio((s) => s.flashExportToast);
+  const [working, setWorking] = useState(false);
+
+  const email = async () => {
+    if (!flow || working) return;
+    setWorking(true);
+    try {
+      const url = await shareUrl(flow);
+      // The colophon (byline, why, contact, link back, provenance stamp) rides
+      // in the body; lib/colophon builds it from the lib/site constants.
+      const { subject, body } = shareEmailDraft(flow.metadata.title, url, flow.metadata.source);
+      // Content-free share_id (lib/share-ref) so a view of this link can be
+      // traced back to the email draft, as with flow_link_copied.
+      const shareId = await shareIdForUrl(url).catch(() => null);
+      track("flow_email_started", { method: shareLinkMethod(url), ...(shareId ? { share_id: shareId } : {}) });
+      window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    } catch {
+      flashToast("We couldn't make an email link for this diagram. Try Copy link instead.");
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <button type="button" onClick={() => void email()} disabled={!flow || working}
+      className="w-full rounded-lg px-3 py-1.5 text-left text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-2)] disabled:opacity-40"
+      title="Open your email app with a link to this diagram">
+      {working ? "Making link…" : "Email link"}
+    </button>
+  );
+}
+
+export function CopyLinkMenuItem() {
+  const flow = useStudio((s) => s.flow);
+  const flashToast = useStudio((s) => s.flashExportToast);
   const [state, setState] = useState<ShareState>("idle");
+  const [announce, setAnnounce] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Don't leave a stray revert timer running if we unmount mid-feedback.
@@ -40,80 +117,86 @@ export function ShareMenu({ compact = false }: { compact?: boolean } = {}) {
     [],
   );
 
-  const flash = (next: "copied" | "error") => {
+  const flash = (next: "copied" | "error", message: string) => {
     setState(next);
+    setAnnounce(message);
+    flashToast(message);
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setState("idle"), 2000);
+    timer.current = setTimeout(() => {
+      setState("idle");
+      setAnnounce("");
+    }, 2500);
   };
 
-  const disabled = !flow;
-
   const copy = async () => {
-    if (!flow) return;
+    if (!flow || state === "working") return;
+    setState("working");
+    const current = flow;
+    // Build the link: short when the server can store it, else the long hash link.
+    const urlPromise = shareUrl(current);
+    // Safari drops the click's clipboard permission across an await, so start the
+    // write NOW with a ClipboardItem backed by the pending link, where supported.
+    const early =
+      typeof ClipboardItem !== "undefined" && navigator.clipboard?.write
+        ? navigator.clipboard
+            .write([new ClipboardItem({ "text/plain": urlPromise.then((u) => new Blob([u], { type: "text/plain" })) })])
+            .then(() => true, () => false)
+        : Promise.resolve(false);
+
     let url = "";
     try {
-      const hash = await encodeFlowToHash(flow);
-      url = `${window.location.origin}/share/${hash}`;
+      url = await urlPromise;
     } catch {
-      // Couldn't even build the link — nothing to fall back to.
-      flash("error");
+      flash("error", "We couldn't make a link for this diagram. Try again.");
       return;
     }
     try {
-      await navigator.clipboard.writeText(url);
+      if (!(await settleWithin(early, 2000, () => false))) {
+        await settleWithin(navigator.clipboard.writeText(url), 2000, () => {
+          throw new Error("clipboard write did not settle");
+        });
+      }
       // Content-free: records that a flow was shared, never the flow itself.
-      track("flow_link_copied");
-      trackFirstPostFlowAction("share");
-      flash("copied");
+      flash("copied", "Link copied. Paste it anywhere to share this diagram.");
+      // method short|long plus the derived share_id (lib/share-ref), so later
+      // views and new diagrams can be traced back to this copy.
+      void shareIdForUrl(url)
+        .catch(() => null)
+        .then((shareId) => track("flow_link_copied", { method: shareLinkMethod(url), ...(shareId ? { share_id: shareId } : {}) }));
     } catch {
       // Clipboard blocked (insecure context, permission, focus). Surface the
       // URL so the user can still copy it by hand, then show the failed state.
       try {
         window.prompt("Copy this link to share the exact flow:", url);
       } catch {
-        // prompt() can be suppressed too — last resort is just the error label.
+        // prompt() can be suppressed too, last resort is just the error label.
       }
-      flash("error");
+      flash("error", "We couldn't copy automatically. Copy the link from the box instead.");
     }
   };
-
-  const label = state === "copied" ? "Copied!" : state === "error" ? "Copy failed" : "Copy link";
-  const accessibleLabel =
-    state === "copied"
-      ? "Link copied to clipboard"
-      : state === "error"
-        ? "Copy link failed"
-        : "Copy a link to this exact flow";
-  const statusMessage =
-    state === "copied"
-      ? "Link copied to clipboard."
-      : state === "error"
-        ? "The link could not be copied automatically."
-        : "";
 
   return (
     <>
       <button
         type="button"
         onClick={copy}
-        disabled={disabled}
-        aria-label={accessibleLabel}
-        title={accessibleLabel}
-        className={`fof-touch-target inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-[#e4dfd2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1c1c1c] transition-colors hover:border-[#C41E3A] hover:text-[#C41E3A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1c1c1c]/40 ${
-          state === "copied" ? "text-green-700" : state === "error" ? "text-[#a11930]" : ""
-        } ${disabled ? "pointer-events-none opacity-40" : ""}`}
+        disabled={!flow}
+        aria-busy={state === "working"}
+        title="Copy a short link to this exact diagram"
+        className="w-full rounded-lg px-3 py-1.5 text-left text-[12px] font-medium text-[var(--ink)] hover:bg-[var(--surface-2)] disabled:cursor-not-allowed disabled:opacity-40"
       >
         {state === "copied" ? (
-          <Check size={14} className="text-green-700" aria-hidden />
+          <span className="text-[var(--warn-text)]">Link copied ✓</span>
         ) : state === "error" ? (
-          <AlertTriangle size={14} aria-hidden />
+          "Copy failed"
+        ) : state === "working" ? (
+          "Making link…"
         ) : (
-          <Link2 size={14} className="text-[#6b6b66]" aria-hidden />
+          "Copy link"
         )}
-        <span className={compact ? "max-[720px]:sr-only" : ""}>{label}</span>
       </button>
-      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {statusMessage}
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {announce}
       </span>
     </>
   );

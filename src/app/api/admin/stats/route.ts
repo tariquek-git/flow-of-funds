@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { adminSecret, isAdmin } from "@/lib/admin";
-import { fofRpc, supabaseEnabled } from "@/lib/supabase";
+import { adminApiGuard, adminSecret } from "@/lib/admin";
+import { dbEnabled, fofRpc } from "@/lib/db";
 
 export const runtime = "nodejs";
 
@@ -20,11 +20,10 @@ export const runtime = "nodejs";
  * Accepts optional ?since=ISO_TIMESTAMP to window the stats to a date range.
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  if (!(await isAdmin())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  const denied = await adminApiGuard(req);
+  if (denied) return denied;
 
-  if (!supabaseEnabled()) {
+  if (!dbEnabled()) {
     return NextResponse.json({ stats: null, pending: true });
   }
 

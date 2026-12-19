@@ -33,18 +33,21 @@ export function followups(kind: string): FollowUp[] {
   return [
     {
       id: `${kind}-f1`,
-      prompt: "Critique this flow for missing parties or inconsistent rails.",
-      rationale: "Useful before sharing a diagram externally.",
+      label: "What could go wrong?",
+      prompt: "What could go wrong here? Add the exception paths that apply to this payment, such as refunds, returns or disputes.",
+      rationale: "Stress-tests the happy path.",
     },
     {
       id: `${kind}-f2`,
-      prompt: "Render this through the compliance lens.",
+      label: "Who oversees this?",
+      prompt: "Who oversees this payment, and which rules apply?",
       rationale: "Surfaces controls, oversight, and regulatory handoffs.",
     },
     {
       id: `${kind}-f3`,
-      prompt: "Add a chargeback or exception path where applicable.",
-      rationale: "Stress-tests the happy path.",
+      label: "Is anything missing?",
+      prompt: "Is anything missing or wrong in this diagram? Check the parties, the rails and the timing.",
+      rationale: "Useful before sharing a diagram externally.",
     },
   ];
 }
@@ -87,16 +90,5 @@ export function makeFlow(args: {
     swimlanes: args.swimlanes ?? standardLanes(args.jurisdiction),
     annotations: args.annotations,
     suggestedFollowups: args.followups ?? followups(args.id),
-  };
-}
-
-export function stampEdited(flow: FlowOfFunds): FlowOfFunds {
-  return {
-    ...flow,
-    metadata: {
-      ...flow.metadata,
-      updatedAt: now(),
-      source: "user-edited",
-    },
   };
 }

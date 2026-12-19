@@ -1,0 +1,42 @@
+{
+  "schemaVersion": "1.0",
+  "id": "stress-usdc-sandwich",
+  "metadata": {
+    "title": "USDC cross-border payment, US company to Mexican supplier",
+    "description": "Synthetic AI-style flow for layout stress tests (beta QA3 e4-usdc): a US company pays a Mexican supplier through a stablecoin sandwich. USD leaves by ACH to the on-ramp's bank, the on-ramp has USDC minted and sends it on-chain, the off-ramp sells it for MXN and a Mexican bank pays the supplier.",
+    "jurisdiction": ["US", "MX"],
+    "primaryRails": ["ACH", "USDC (Ethereum)", "SPEI"],
+    "currencies": ["USD", "MXN"],
+    "createdAt": "2026-09-26T00:00:00.000Z",
+    "updatedAt": "2026-09-26T00:00:00.000Z",
+    "source": "ai-generated"
+  },
+  "nodes": [
+    { "id": "company", "type": "endpoint", "label": "US Company" },
+    { "id": "payerbank", "type": "institution", "subtype": "bank", "label": "US Payer Bank" },
+    { "id": "ach", "type": "intermediary", "subtype": "operator", "label": "ACH Operator" },
+    { "id": "fed", "type": "treasury", "subtype": "central bank", "label": "Federal Reserve settlement accounts" },
+    { "id": "onrampbank", "type": "institution", "subtype": "bank", "label": "On-Ramp Receiving Bank" },
+    { "id": "onramp", "type": "intermediary", "subtype": "stablecoin on ramp", "label": "Stablecoin On-Ramp" },
+    { "id": "circle", "type": "institution", "subtype": "stablecoin issuer", "label": "Circle (USDC issuer)" },
+    { "id": "eth", "type": "intermediary", "subtype": "public blockchain", "label": "Ethereum (public blockchain)" },
+    { "id": "offramp", "type": "intermediary", "subtype": "stablecoin off ramp", "label": "Stablecoin Off-Ramp" },
+    { "id": "mxbank", "type": "institution", "subtype": "bank", "label": "Mexican Payout Bank" },
+    { "id": "supplier", "type": "endpoint", "label": "Mexican Supplier" }
+  ],
+  "edges": [
+    { "id": "u1", "source": "company", "target": "payerbank", "type": "transfer", "layers": ["money"], "rail": "Book transfer", "currency": "USD", "direction": "unidirectional", "ordinal": 1, "label": "USD account debit", "timing": "Same day" },
+    { "id": "u2", "source": "payerbank", "target": "ach", "type": "clearing", "layers": ["message"], "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 2, "label": "ACH credit instruction", "timing": "Before the ACH cut-off" },
+    { "id": "u3", "source": "ach", "target": "onrampbank", "type": "clearing", "layers": ["message"], "rail": "ACH", "currency": "USD", "direction": "unidirectional", "ordinal": 3, "label": "ACH entry delivered", "timing": "Next ACH window" },
+    { "id": "u4", "source": "payerbank", "target": "fed", "type": "settlement", "layers": ["money", "settlement"], "rail": "FedACH", "currency": "USD", "direction": "unidirectional", "ordinal": 4, "label": "Net ACH settlement debit", "timing": "Settlement date (T+1 or Same Day ACH)" },
+    { "id": "u5", "source": "fed", "target": "onrampbank", "type": "settlement", "layers": ["money", "settlement"], "rail": "FedACH", "currency": "USD", "direction": "unidirectional", "ordinal": 5, "label": "Net ACH settlement credit", "timing": "Settlement date (T+1 or Same Day ACH)" },
+    { "id": "u6", "source": "onrampbank", "target": "onramp", "type": "transfer", "layers": ["money"], "rail": "Deposit account", "currency": "USD", "direction": "unidirectional", "ordinal": 6, "label": "USD credited to on-ramp", "timing": "On ACH settlement" },
+    { "id": "u7", "source": "onramp", "target": "circle", "type": "funding", "layers": ["money"], "rail": "USDC mint", "currency": "USD", "direction": "unidirectional", "ordinal": 7, "label": "USD funding and USDC issuance request", "timing": "Minutes" },
+    { "id": "u8", "source": "circle", "target": "onramp", "type": "transfer", "layers": ["money"], "rail": "USDC mint", "currency": "USD", "direction": "unidirectional", "ordinal": 8, "label": "USDC minted to on-ramp", "timing": "Minutes" },
+    { "id": "u9", "source": "onramp", "target": "eth", "type": "transfer", "layers": ["money"], "rail": "USDC on-chain", "currency": "USD", "direction": "unidirectional", "ordinal": 9, "label": "USDC transfer submitted", "timing": "Seconds to broadcast" },
+    { "id": "u10", "source": "eth", "target": "offramp", "type": "transfer", "layers": ["money"], "rail": "USDC on-chain", "currency": "USD", "direction": "unidirectional", "ordinal": 10, "label": "USDC credited to off-ramp wallet", "timing": "After N block confirmations" },
+    { "id": "u11", "source": "offramp", "target": "mxbank", "type": "funding", "layers": ["money"], "rail": "SPEI", "currency": "MXN", "direction": "unidirectional", "ordinal": 11, "label": "MXN payout funding", "timing": "Minutes (SPEI)" },
+    { "id": "u12", "source": "mxbank", "target": "supplier", "type": "transfer", "layers": ["money"], "rail": "Deposit account", "currency": "MXN", "direction": "unidirectional", "ordinal": 12, "label": "Supplier payout", "timing": "Same day" }
+  ],
+  "annotations": []
+}

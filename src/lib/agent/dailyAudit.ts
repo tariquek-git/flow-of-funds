@@ -1,7 +1,8 @@
 import { validateFlow } from "../schema/validate";
-import { fofRpc, supabaseEnabled } from "../supabase";
+import { dbEnabled, fofRpc } from "../db";
 import { adminSecret } from "../admin";
-import { openaiLightModel } from "./models";
+import { chatCompletionsUrl, openaiLightModel, shortVerdictParams } from "./models";
+import { buildChatRequestBody, openRouterHeaders } from "./openrouter";
 
 /**
  * Daily pressure-test: re-checks the last 24h of real, successful generations
@@ -27,6 +28,15 @@ import { openaiLightModel } from "./models";
  * anon-executable insert-only RPC (same posture as fof_log_query/
  * fof_log_event — no secret needed for a pure log write).
  */
+
+/**
+ * The daily AI audit is OFF by default (owner decision 2026-09-24: conversations
+ * are reviewed in /admin instead). The cron route is a no-op unless
+ * FOF_DAILY_AUDIT=1. The code stays so it can be switched back on.
+ */
+export function dailyAuditEnabled(): boolean {
+  return process.env.FOF_DAILY_AUDIT?.trim() === "1";
+}
 
 type ConversationRow = {
   id: string;
@@ -63,18 +73,22 @@ async function critiqueFlow(
   const key = process.env.OPENAI_API_KEY ?? "";
   if (!key) return { completed: false, flagged: false, reason: "" };
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    // Same OpenAI-compatible provider as generation (OPENAI_BASE_URL, default
+    // OpenRouter, with the same fallback + provider policy), never
+    // api.openai.com directly, so the key and the endpoint always belong together.
+    const res = await fetch(chatCompletionsUrl(), {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-      body: JSON.stringify({
-        model: openaiLightModel(),
-        max_tokens: 80,
-        temperature: 0,
-        messages: [
-          { role: "system", content: AUDIT_SYSTEM },
-          { role: "user", content: JSON.stringify(flow).slice(0, 12000) },
-        ],
-      }),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...openRouterHeaders() },
+      body: JSON.stringify(
+        buildChatRequestBody({
+          model: openaiLightModel(),
+          ...shortVerdictParams(openaiLightModel(), 80),
+          messages: [
+            { role: "system", content: AUDIT_SYSTEM },
+            { role: "user", content: JSON.stringify(flow).slice(0, 12000) },
+          ],
+        }),
+      ),
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) return { completed: false, flagged: false, reason: "" };
@@ -93,7 +107,7 @@ export type DailyAuditResult = {
   /** Valid flows whose lightweight model critique did not complete. A failed
    *  critique is unknown, not a clean payments-mechanics verdict. */
   critiqueErrors: number;
-  /** True only when the final summary row was accepted by Supabase. */
+  /** True only when the final summary row was accepted by the database. */
   summaryPersisted: boolean;
   /** True when the run stopped early because it was approaching the cron
    *  route's maxDuration, before checking every eligible conversation. */
@@ -114,7 +128,7 @@ export type DailyAuditResult = {
 // final summary write, rather than let the platform kill the whole invocation.
 const TIME_BUDGET_MS = 95_000;
 
-export async function runDailyAudit(): Promise<DailyAuditResult> {
+export async function runDailyAudit(opts: { creditRemainingUsd?: number | null } = {}): Promise<DailyAuditResult> {
   const unavailable = {
     ran: false,
     checked: 0,
@@ -124,7 +138,7 @@ export async function runDailyAudit(): Promise<DailyAuditResult> {
     summaryPersisted: false,
   } satisfies DailyAuditResult;
 
-  if (!supabaseEnabled()) return unavailable;
+  if (!dbEnabled()) return unavailable;
   const secret = adminSecret();
   if (!secret) return unavailable;
 
@@ -201,6 +215,8 @@ export async function runDailyAudit(): Promise<DailyAuditResult> {
       critiqueErrors,
       truncated,
       totalEligible: recent.length,
+      // OpenRouter balance at run time (null = unavailable), from the cron route.
+      creditRemainingUsd: opts.creditRemainingUsd ?? null,
     },
   });
   const summaryPersisted = summaryId !== null;

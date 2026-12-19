@@ -1,0 +1,89 @@
+/*
+ * The motif (MoneyConstellation.tsx): the constellation as a money path with
+ * one cobalt coin. Shared by the landing hero (.fl-art) and the empty studio
+ * (.fof-launch-art); hosts set the size, tilt and --mc-lab (label size in
+ * viewBox units). Every colour is a theme token, so light and dark match.
+ */
+
+.fof-mc {
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.fof-mc svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.fof-mc .ln {
+  stroke: var(--ink);
+  stroke-width: 0.8;
+  opacity: 0.22;
+  stroke-dasharray: 2.2 2.4;
+}
+
+.fof-mc .path {
+  fill: none;
+  stroke: var(--money);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+
+.fof-mc .spine {
+  stroke: #C41E3A;
+  stroke-width: 1.6;
+}
+
+.fof-mc .nd {
+  fill: var(--ink);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.fof-mc .lab {
+  font-family: var(--num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--mc-lab, 8px);
+  fill: var(--mute);
+}
+
+.fof-mc .lab .red {
+  fill: #C41E3A;
+}
+
+/* The coin: cobalt (the settlement colour) in both themes, ringed in the
+   surface colour so it sits on top of the path, never reads as a star. */
+.fof-mc .mc-coin {
+  fill: var(--settle);
+  stroke: var(--surface);
+  stroke-width: 1.8;
+}
+
+.fof-mc .mc-halo {
+  fill: var(--settle);
+  opacity: 0.2;
+}
+
+.fof-mc .mc-parked {
+  display: none;
+}
+
+/* Too small to read: drop the role labels, keep the stars and the coin. */
+@container (max-width: 149px) {
+  .fof-mc .lab {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fof-mc .mc-moving {
+    display: none;
+  }
+
+  .fof-mc .mc-parked {
+    display: inline;
+  }
+}

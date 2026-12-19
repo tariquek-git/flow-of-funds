@@ -9,7 +9,7 @@ import type { FlowOfFunds } from "@/lib/schema/flow";
  * and adapts it: domain relabeling (a fleet-fuel program renames the
  * cardholder to "Fleet driver", the merchant to "Fuel merchant", etc.),
  * a prompt-derived title, and an honest intro that says what it modeled the
- * answer on. Real Claude replaces all of this the moment a credential lands.
+ * answer on. The live model replaces all of this the moment a credential lands.
  */
 
 type Archetype = {
@@ -234,6 +234,16 @@ export type Composed = {
   adapted: boolean;
 };
 
+/** Places and currencies the Canada–US wire seed does not draw. Matching that
+ *  seed anyway would show a US wire for a different corridor. */
+const WIRE_FX_UNCOVERED =
+  /\b(pesos?|mxn|mexic|euros?|\beur\b|yen|\bjpy\b|sterling|\bgbp\b|\buk\b|britain|england|rupees?|\binr\b|yuan|\brmb\b|\bcny\b|francs?|reais|\bbrl\b|\bindia\b|\bchina\b|\bjapan\b|\bbrazil\b|germany|france|philippines|nigeria|ghana|indonesia|vietnam|pakistan|bangladesh)\b/i;
+
+/** True when the prompt names a corridor the offline Canada–US wire does not cover. */
+export function offlineUncoveredCorridor(prompt: string): boolean {
+  return WIRE_FX_UNCOVERED.test(prompt);
+}
+
 export function composeFlow(prompt: string): Composed | null {
   type Scored = { seed: string; score: number; hits: number };
   const scored: Scored[] = [];
@@ -255,6 +265,8 @@ export function composeFlow(prompt: string): Composed | null {
   // Low-confidence refusal: a polished wrong diagram is worse than an honest
   // "I can't map that offline", so weak matches return null instead of guessing.
   if (!best || best.score < 3) return null;
+  // A Mexico (or other) payout must not come back as the Canada–US wire.
+  if (best.seed === "wire-fx" && offlineUncoveredCorridor(prompt)) return null;
 
   const seed = FLOW_CATALOG[best.seed];
   const flow: FlowOfFunds = structuredClone(seed);
@@ -277,7 +289,7 @@ export function composeFlow(prompt: string): Composed | null {
     if (renamed > 0) {
       packApplied = true;
       adapted = true;
-      flow.metadata.title = titleFromPrompt(prompt) ?? `${capitalize(pack.noun)} — flow of funds`;
+      flow.metadata.title = titleFromPrompt(prompt) ?? `${capitalize(pack.noun)}: flow of funds`;
       flow.metadata.tags = [...(flow.metadata.tags ?? []), "adapted"];
       if (flow.metadata.narrative) {
         flow.metadata.narrative += ` (Adapted to the ${pack.noun} described.)`;
@@ -341,7 +353,7 @@ export function composeFlow(prompt: string): Composed | null {
         id: "adapted-note",
         type: "warning",
         targetType: "canvas",
-        text: `Offline composition modeled on: ${archetypeTitle}. Verify details before client use.`,
+        text: `Offline composition modelled on: ${archetypeTitle}. Verify details before client use.`,
       },
     ];
   }
@@ -351,7 +363,7 @@ export function composeFlow(prompt: string): Composed | null {
     brandSwapped ? "rebranded Visa → Mastercard (Banknet rails)" : null,
   ].filter((q): q is string => q !== null);
   const intro = adapted
-    ? `Modeled on the closest in-scope pattern: **${archetypeTitle}**${qualifiers.length ? `, ${qualifiers.join(", ")}` : ""}. Offline demo mode composes from known archetypes; add an API key for fully custom generation.`
+    ? `Modeled on the closest in-scope pattern: **${archetypeTitle}**${qualifiers.length ? `, ${qualifiers.join(", ")}` : ""}. Offline demo mode composes from known archetypes, so custom payments are limited until the live assistant is back.`
     : (seed.metadata.narrative ?? seed.metadata.description ?? "");
 
   return { flow, intro, archetypeTitle, adapted };
@@ -364,6 +376,11 @@ export function composeFlow(prompt: string): Composed | null {
  * annotations, and metadata so no Visa branding survives anywhere.
  */
 const BRAND_SWAPS: [RegExp, string][] = [
+  // 2026-09-25: Visa's settlement-service acronym never survives the swap
+  // ("Mastercard settlement (VSS)" was the beta symptom).
+  [/\s*\(VSS\)/g, ""],
+  [/VisaNet Settlement Service/g, "Mastercard settlement service"],
+  [/\bVSS\b/g, "Mastercard settlement"],
   [/VisaNet/g, "Banknet"],
   [/Visa Debit/g, "Debit Mastercard"],
   [/Visa clearing/g, "Mastercard clearing"],

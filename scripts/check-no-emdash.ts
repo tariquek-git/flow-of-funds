@@ -22,15 +22,20 @@ const DIRS = [
   "src/lib/flows",
   "src/lib/kb",
   "src/lib/state", // store.ts carries user-facing chat/intro strings
+  "src/lib/thinking", // live narration shown while a diagram draws
   "src/lib/export", // exhibit.ts stamps user-facing text into the exported PNG
+  "src/middleware.ts", // the locked-API 401 body is user-visible
 ];
 // agent/ = model-facing prompts (out of scope); never flag tests/specs.
-const SKIP = /(^|[\\/])agent([\\/])|\.test\.|\.spec\./;
+// Scoped to src/lib/agent only: a bare "agent/" segment also matched
+// src/app/api/agent/, which returns user-facing error copy.
+const SKIP = /src[\\/]lib[\\/]agent[\\/]|\.test\.|\.spec\./;
 
 type Hit = { file: string; line: number; col: number; text: string };
 const hits: Hit[] = [];
 
 function walkFiles(dir: string): string[] {
+  if (statSync(dir).isFile()) return SKIP.test(dir) ? [] : [dir];
   let out: string[] = [];
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -74,6 +79,34 @@ for (const d of DIRS) {
   } catch {
     // dir may not exist in some checkouts; skip silently.
   }
+}
+
+// public/ text files (manifest, security.txt, llms.txt, JSON) are served as-is
+// and read by people and crawlers, so there is no code/comment distinction:
+// any em dash in them is a hit. Binary assets and SVGs are not scanned.
+const PUBLIC_TEXT = [".webmanifest", ".txt", ".json"];
+
+function walkPublic(dir: string): string[] {
+  let out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) out = out.concat(walkPublic(p));
+    else if (PUBLIC_TEXT.includes(extname(p))) out.push(p);
+  }
+  return out;
+}
+
+try {
+  for (const file of walkPublic("public")) {
+    readFileSync(file, "utf8")
+      .split("\n")
+      .forEach((line, i) => {
+        const col = line.indexOf(EM);
+        if (col !== -1) hits.push({ file, line: i + 1, col: col + 1, text: line.replace(/\s+/g, " ").trim().slice(0, 90) });
+      });
+  }
+} catch {
+  // public/ may not exist in some checkouts; skip silently.
 }
 
 if (hits.length) {

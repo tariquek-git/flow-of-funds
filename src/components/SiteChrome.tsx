@@ -1,66 +1,45 @@
 import Link from "next/link";
-import { FintechNorthMark } from "./FintechNorthMark";
+import { NorthMark, Wordmark } from "./FintechNorthMark";
+import { ThemeToggle } from "./ThemeToggle";
+import { COMMUNITY_URL, FOOTER_LINKS } from "@/lib/site";
+import "./site-header.css";
 
 /**
- * Shared site chrome for the standalone pages (privacy, terms, unlock). The
+ * Shared site chrome for the standalone pages (about, privacy, terms, unlock). The
  * studio is full-bleed and carries its own in-canvas chrome, so these are NOT
  * used there — they exist to make the surrounding pages read as one cohesive
  * Fintech North family rather than a scatter of disconnected documents.
  *
  * Harmonized with fintechnorth.ca and the landing: the same Polaris constellation
- * mark, the same footer lockup (FINTECH NORTH · email · the community → · ©, then
- * the cross-links), and the same maple-red accent — in the light, banker-grade
+ * mark, the same footer lockup (FINTECH NORTH · by Tarique Khan · ©, then the
+ * cross-links), and the same maple-red accent — in the light, banker-grade
  * register the studio and legal pages share.
  *
- * Server components by design: no client state, so they add nothing to the
- * bundle and render at first paint.
+ * Server components, apart from the small ThemeToggle island in the header.
  */
 
-const CONTACT_EMAIL = "hello@fintechnorth.ca";
-const COMMUNITY_URL = "https://fintechnorth.ca";
-
 /**
- * Light wordmark header. The lockup links to the front door (`/`) so legal and
- * learn visitors can reach it; "Open the tool" in the nav is the way into the
- * studio, and the right-hand link goes out to the community site, mirroring how
- * fintechnorth.ca links in to the tool.
+ * The site header (look v2): the constellation and the FLOW OF FUNDS |
+ * FINTECH NORTH wordmark, the nav and the sun/moon theme toggle, white in
+ * light and charcoal in dark like the studio top bar. The front door and every
+ * standalone page share it. The lockup links home; the nav opens the studio.
+ * Styles live in ./site-header.css (not landing.css), so
+ * inner pages get the header without the landing's page-level rules.
  */
 export function SiteHeader() {
   return (
-    <header className="border-b border-[#e4dfd2]">
-      <div className="mx-auto flex w-[min(960px,calc(100vw-40px))] items-center justify-between py-4">
-        <Link
-          href="/"
-          aria-label="Flow of Funds, back to the front door"
-          className="group inline-flex items-center gap-2.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-[#1c1c1c]/40"
-        >
-          <FintechNorthMark size={26} className="shrink-0 text-[#1c1c1c]" />
-          <span className="flex items-baseline gap-1.5">
-            <span className="text-[15px] font-semibold tracking-tight text-[#1c1c1c]">
-              Flow of Funds
-            </span>
-            <span className="text-[11.5px] font-medium text-[#6b6b66]">by Fintech North</span>
-          </span>
+    <header className="fl-header">
+      <div className="fl-header-in">
+        <Link className="fl-lockup" href="/" aria-label="Flow of Funds, by Fintech North">
+          <NorthMark size={28} className="fl-lockup-mark" />
+          <Wordmark compact />
         </Link>
-        <nav className="flex items-center gap-4">
-          <Link
-            href="/learn"
-            className="text-[12px] font-medium text-[#6b6b66] underline-offset-2 transition-colors hover:text-[#1c1c1c] hover:underline"
-          >
-            Learn
-          </Link>
-          <Link
-            href="/studio"
-            className="text-[12px] font-medium text-[#6b6b66] underline-offset-2 transition-colors hover:text-[#1c1c1c] hover:underline"
-          >
-            Open the tool
-          </Link>
-          <a
-            href={COMMUNITY_URL}
-            className="hidden text-[12px] font-medium text-[#6b6b66] underline-offset-2 transition-colors hover:text-[#1c1c1c] hover:underline sm:inline"
-          >
-            the community ↗
+        <nav className="fl-nav" aria-label="Site">
+          <a href="/studio" aria-label="Open the studio">
+            <span className="fl-nav-studio-long">Open the studio</span>
+            <span className="fl-nav-studio-short" aria-hidden="true">Studio</span>
           </a>
+          <ThemeToggle className="fs-theme fl-theme" />
         </nav>
       </div>
     </header>
@@ -69,61 +48,43 @@ export function SiteHeader() {
 
 /**
  * Shared footer, mirroring the fintechnorth.ca lockup: the constellation +
- * FINTECH NORTH, contact, a link out to the community, and the copyright — then
- * the tool's own cross-links and the house sign-off. `currentPage` drops the
+ * FINTECH NORTH, whose tool it is, and the copyright, then the site links:
+ * About, Contact (mailto), Privacy and Terms (lib/site.ts FOOTER_LINKS, the
+ * same set as the landing footer). `currentPage` drops the
  * self-link so a page never links to itself.
  */
-export function SiteFooter({ currentPage }: { currentPage?: "privacy" | "terms" | "learn" }) {
+export function SiteFooter({
+  currentPage,
+}: {
+  currentPage?: "privacy" | "terms" | "about";
+}) {
+  // Phones: 44px tap targets (2026-10-02 QA measured 15 to 21px); the text
+  // itself is unchanged.
+  const linkClass =
+    "underline-offset-2 hover:text-[var(--ink)] hover:underline max-md:inline-flex max-md:min-h-11 max-md:min-w-11 max-md:items-center max-md:justify-center";
   return (
-    <footer className="mt-16 border-t border-[#e4dfd2]">
+    <footer className="mt-16 border-t border-[var(--line)]">
       <div className="mx-auto w-[min(960px,calc(100vw-40px))] py-7 text-center">
-        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[12px] text-[#6b6b66]">
-          <span className="inline-flex items-center gap-1.5 font-medium tracking-[0.12em] text-[#1c1c1c]">
-            <FintechNorthMark size={15} className="text-[#1c1c1c]" />
-            FINTECH NORTH
-          </span>
-          <span className="text-[#e4dfd2]">·</span>
-          <a
-            href={`mailto:${CONTACT_EMAIL}?subject=Flow%20of%20Funds`}
-            className="font-medium text-[#C41E3A] underline-offset-2 hover:underline"
-          >
-            {CONTACT_EMAIL}
-          </a>
-          <span className="text-[#e4dfd2]">·</span>
-          <a
-            href={COMMUNITY_URL}
-            className="underline-offset-2 hover:text-[#1c1c1c] hover:underline"
-          >
-            the community →
-          </a>
-          <span className="text-[#e4dfd2]">·</span>
-          <span>© {new Date().getFullYear()} Fintech North</span>
+        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[12px] text-[var(--mute)]">
+          <NorthMark size={16} />
+          <span>A <a href={COMMUNITY_URL} className={linkClass}>Fintech North</a> project · © {new Date().getFullYear()}</span>
         </div>
-        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11.5px] text-[#6b6b66]">
-          <Link href="/" className="underline-offset-2 hover:text-[#1c1c1c] hover:underline">
-            Home
-          </Link>
-          {currentPage !== "privacy" && (
-            <Link href="/privacy" className="underline-offset-2 hover:text-[#1c1c1c] hover:underline">
-              Privacy
-            </Link>
+        <nav
+          aria-label="Footer"
+          className="mt-2.5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[11.5px] text-[var(--mute)] max-md:mt-0 max-md:gap-y-0"
+        >
+          {FOOTER_LINKS.filter((l) => l.key !== currentPage).map((l) =>
+            l.internal ? (
+              <Link key={l.key} href={l.href} className={linkClass}>
+                {l.label}
+              </Link>
+            ) : (
+              <a key={l.key} href={l.href} rel={l.key === "author" ? "me" : undefined} className={linkClass}>
+                {l.label}
+              </a>
+            ),
           )}
-          {currentPage !== "terms" && (
-            <Link href="/terms" className="underline-offset-2 hover:text-[#1c1c1c] hover:underline">
-              Terms
-            </Link>
-          )}
-          {currentPage !== "learn" && (
-            <Link href="/learn" className="underline-offset-2 hover:text-[#1c1c1c] hover:underline">
-              Learn
-            </Link>
-          )}
-          <Link href="/studio" className="underline-offset-2 hover:text-[#1c1c1c] hover:underline">
-            Open the tool
-          </Link>
-          <span className="text-[#e4dfd2]">·</span>
-          <span className="tracking-[0.14em]">HEY FROM TORONTO</span>
-        </div>
+        </nav>
       </div>
     </footer>
   );

@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useStudio } from "@/lib/state/store";
-import { TowelMark } from "@/components/TowelMark";
+import { NorthMark } from "@/components/FintechNorthMark";
 
 /** Route-segment error boundary. Catches a render/runtime throw anywhere under
  *  the studio and replaces a white-screen-of-death with a banker-grade recovery
@@ -41,34 +41,31 @@ export default function StudioError({
     <main className="flex h-dvh w-full items-center justify-center px-4">
       <div className="w-[min(420px,calc(100vw-32px))]">
         <div className="mb-5 flex flex-col items-center text-center">
-          <TowelMark size={28} className="mb-2" />
-          <h1 className="text-[22px] font-bold tracking-tight text-[#1c1c1c]">Don&rsquo;t Panic.</h1>
-          <p className="mt-1 text-[12px] font-medium text-[#6b6b66]">
-            Something interrupted the studio
-          </p>
+          <NorthMark size={32} className="mb-2" />
+          <h1 className="text-[22px] font-semibold tracking-tight text-[var(--ink)]">Something went wrong</h1>
+          <p className="mt-1 text-[12px] font-medium text-[var(--mute)]">Flow of Funds · Fintech North</p>
         </div>
-        <div className="rounded-2xl border border-[#e4dfd2] bg-white p-5 shadow-[0_8px_30px_rgba(28,28,28,0.08)]">
-          <p className="text-[13px] leading-relaxed text-[#6b6b66]">
-            The diagram studio hit an unexpected error and stopped (these things happen at the
-            edge of the known galaxy). Your work is saved locally, so grab a towel and pick up
-            where you left off, or start a fresh session.
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-md)]">
+          <p className="text-[13px] leading-relaxed text-[var(--mute)]">
+            An unexpected error interrupted this page. Your studio work is saved in this browser.
+            Try again to pick up where you left off, or start over with a fresh session.
           </p>
           <div className="mt-4 flex gap-2">
             <button
               onClick={() => reset()}
-              className="rounded-lg bg-[#C41E3A] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#a11930]"
+              className="rounded-lg bg-[var(--go-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--go-text)] transition-colors hover:opacity-90"
             >
               Try again
             </button>
             <button
               onClick={startOver}
-              className="rounded-lg border border-[#e4dfd2] bg-white px-3.5 py-2 text-xs font-semibold text-[#6b6b66] transition-colors hover:bg-[#ede7da]"
+              className="rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3.5 py-2 text-xs font-semibold text-[var(--mute)] transition-colors hover:bg-[var(--surface-2)]"
             >
               Start over
             </button>
           </div>
           {error.digest && (
-            <p className="mt-3 font-mono text-[10px] text-[#8a857c]">Reference: {error.digest}</p>
+            <p className="mt-3 font-mono text-[10px] text-[var(--mute)]">Reference: {error.digest}</p>
           )}
         </div>
       </div>

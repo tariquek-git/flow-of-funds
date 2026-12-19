@@ -1,9 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { useCanvasPrefs } from "@/lib/state/canvasPrefs";
 import { MessageSquare, X } from "lucide-react";
 import { getSessionId, useStudio } from "@/lib/state/store";
 import { track } from "@/lib/analytics";
+import { internalRequestHeaders } from "@/lib/analytics-context";
+import { CONTACT_EMAIL } from "@/lib/site";
 
 // Beta feedback affordance. The product's whole value is payments accuracy, so
 // the most important thing to capture is "this looks wrong" — with enough
@@ -16,8 +19,14 @@ const SENTIMENTS = [
   { key: "love", label: "Love it" },
 ] as const;
 
-export function FeedbackButton() {
-  const [open, setOpen] = useState(false);
+/** Feedback form. Before the first diagram a small trigger sits bottom-right
+    (so testers can flag the launch screen too); once a diagram exists the
+    trigger lives in the top bar's ⋯ menu and only the form renders here. */
+export function FeedbackButton({ trigger = false }: { trigger?: boolean }) {
+  const open = useCanvasPrefs((s) => s.feedbackOpen);
+  const setOpenPref = useCanvasPrefs((s) => s.setFeedbackOpen);
+  const setOpen = (v: boolean | ((prev: boolean) => boolean)) =>
+    setOpenPref(typeof v === "function" ? v(useCanvasPrefs.getState().feedbackOpen) : v);
   const [sentiment, setSentiment] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [status, setStatus] = useState<"idle" | "sending" | "done" | "error">("idle");
@@ -32,7 +41,8 @@ export function FeedbackButton() {
     try {
       const res = await fetch("/api/feedback", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        // Internal browsers (?internal=1) tag the row so /admin stats skip it.
+        headers: { "Content-Type": "application/json", ...internalRequestHeaders() },
         body: JSON.stringify({
           sentiment,
           message: message.trim(),
@@ -49,7 +59,7 @@ export function FeedbackButton() {
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(j?.error ?? "Couldn't send, try again.");
+        throw new Error(j?.error ?? "Couldn't send. Try again.");
       }
       track("feedback_sent", { sentiment: sentiment ?? "none" });
       setStatus("done");
@@ -61,31 +71,36 @@ export function FeedbackButton() {
       }, 1700);
     } catch (e) {
       setStatus("error");
-      setError(e instanceof Error ? e.message : "Couldn't send, try again.");
+      setError(e instanceof Error ? e.message : "Couldn't send. Try again.");
     }
   };
 
+  if (!trigger && !open) return null;
   return (
-    <div className="absolute z-30 flex flex-col items-end gap-2 bottom-3 right-14 md:bottom-16 md:right-4">
+    <div
+      className={`z-[65] flex flex-col items-end gap-2 ${
+        trigger ? "absolute bottom-4 right-4" : "fixed right-4 top-16 max-[480px]:left-4 max-[480px]:right-4"
+      }`}
+    >
       {open && (
-        <div className="max-h-[calc(100dvh-6rem)] w-72 overflow-y-auto rounded-xl border border-[#e4dfd2] bg-white p-3 shadow-[0_10px_36px_rgba(28,28,28,0.12)]">
+        <div role="region" aria-label="Feedback form" className="max-h-[calc(100dvh-6rem)] w-80 max-w-full overflow-y-auto rounded-xl border border-[var(--line)] bg-[var(--surface)] p-4 shadow-[var(--shadow-md)]">
           {status === "done" ? (
-            <p className="py-5 text-center text-sm text-[#6b6b66]">Thanks, that really helps. 🙏</p>
+            <p role="status" className="py-5 text-center text-sm text-[var(--mute)]">Thanks. Your feedback was sent.</p>
           ) : (
             <>
               <div className="mb-1 flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#1c1c1c]">Feedback very welcome</span>
+                <span className="text-xs font-semibold text-[var(--ink)]">Send feedback</span>
                 <button
                   type="button"
                   aria-label="Close feedback"
                   onClick={() => setOpen(false)}
-                  className="text-[#8a857c] transition-colors hover:text-[#1c1c1c]"
+                  className="fof-touch-target grid place-items-center text-[var(--mute)] transition-colors hover:text-[var(--ink)]"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="mb-2 text-[10.5px] leading-snug text-[#6b6b66]">
-                Any feedback is good, tell us what&rsquo;s wrong, confusing, or working well.
+              <p className="mb-2 text-[10.5px] leading-snug text-[var(--mute)]">
+                Tell us what is wrong, unclear, or working well.
               </p>
               <div className="mb-2 flex flex-wrap gap-1">
                 {SENTIMENTS.map((s) => (
@@ -93,10 +108,11 @@ export function FeedbackButton() {
                     key={s.key}
                     type="button"
                     onClick={() => setSentiment(sentiment === s.key ? null : s.key)}
-                    className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${
+                    aria-pressed={sentiment === s.key}
+                    className={`fof-touch-target rounded-full border px-2 py-0.5 text-[12px] transition-colors ${
                       sentiment === s.key
-                        ? "border-[#1c1c1c] bg-[#1c1c1c] text-white"
-                        : "border-[#e4dfd2] text-[#6b6b66] hover:border-[#c8c0ac]"
+                        ? "border-[var(--go-bg)] bg-[var(--go-bg)] text-[var(--go-text)]"
+                        : "border-[var(--line)] text-[var(--mute)] hover:border-[var(--line-2)]"
                     }`}
                   >
                     {s.label}
@@ -107,46 +123,45 @@ export function FeedbackButton() {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 rows={3}
-                placeholder="What's off, confusing, or great? Diagrams are illustrative, not advice."
-                className="w-full resize-none rounded-lg border border-[#e4dfd2] p-2 text-sm text-[#1c1c1c] outline-none transition-colors focus:border-[#C41E3A] focus:ring-2 focus:ring-[#C41E3A]/20"
+                maxLength={2000}
+                aria-label="Your feedback"
+                placeholder="What is wrong, unclear, or useful? Diagrams are illustrative, not advice."
+                className="w-full resize-none rounded-lg border border-[var(--line)] p-2 text-sm text-[var(--ink)] outline-none transition-colors focus:border-[var(--focus)] focus:ring-2 focus:ring-[var(--focus)]/20"
               />
-              {error && <p className="mt-1 text-[11px] text-[#C41E3A]">{error}</p>}
-              <p className="mt-1.5 text-[10px] leading-snug text-[#6b6b66]">
-                Sends your note plus the current diagram and your last prompt as context, nothing else.
-              </p>
+              {error && <p role="alert" className="mt-1 text-[11px] text-[var(--red-text)]">{error}</p>}
               <button
                 type="button"
                 onClick={submit}
                 disabled={!message.trim() || status === "sending"}
-                className="mt-2 w-full rounded-lg bg-[#1c1c1c] px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-[#a11930] disabled:opacity-40"
+                className="fof-touch-target mt-2 w-full rounded-lg bg-[var(--go-bg)] px-3 py-1.5 text-sm font-medium text-[var(--go-text)] transition-colors hover:opacity-90 disabled:opacity-40"
               >
                 {status === "sending" ? "Sending…" : "Send feedback"}
               </button>
-              <p className="mt-2 text-center text-[10.5px] leading-snug text-[#6b6b66]">
+              <p className="mt-2 text-center text-[10.5px] leading-snug text-[var(--mute)]">
                 Prefer email?{" "}
                 <a
-                  href="mailto:hello@fintechnorth.ca?subject=Flow%20of%20Funds%20feedback"
-                  className="font-medium text-[#C41E3A] underline-offset-2 hover:underline"
+                  href={`mailto:${CONTACT_EMAIL}?subject=Flow%20of%20Funds%20feedback`}
+                  className="font-medium text-[var(--red-text)] underline-offset-2 hover:underline"
                 >
-                  hello@fintechnorth.ca
+                  {CONTACT_EMAIL}
                 </a>
               </p>
             </>
           )}
         </div>
       )}
-      <button
+      {trigger && <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label="Feedback"
-        className="fof-touch-target flex items-center gap-1.5 rounded-full border border-[#e4dfd2] bg-white/90 px-3 py-1.5 text-xs font-medium text-[#6b6b66] shadow-sm backdrop-blur transition-colors hover:border-[#c8c0ac] hover:text-[#1c1c1c]"
+        className="fof-touch-target flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)]/90 px-3 py-1.5 text-xs font-medium text-[var(--mute)] shadow-sm backdrop-blur transition-colors hover:border-[var(--line-2)] hover:text-[var(--ink)]"
       >
         <MessageSquare className="h-3.5 w-3.5" />
         {/* Label hidden on phones: the floating pill collapses to an icon so it
             clears the centered provenance warning + the zoom controls in the
             crowded mobile bottom gutter. Full label returns at md+. */}
         <span className="hidden md:inline">Feedback</span>
-      </button>
+      </button>}
     </div>
   );
 }

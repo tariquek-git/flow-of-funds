@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ADMIN_COOKIE, adminToken, constantTimeEqual } from "@/lib/gate";
-import { clientIp, rateLimit } from "@/lib/ratelimit";
+import { clientIp, ipRateKey, rateLimit } from "@/lib/ratelimit";
+import { readJsonCapped } from "@/lib/sameOrigin";
 
 export const runtime = "nodejs";
 
@@ -24,9 +25,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // Brute-force throttle, same shape as /api/unlock: cap attempts per IP so the
-  // flat 400ms delay below isn't the only defense against parallel guessing.
-  const gate = await rateLimit("admin-unlock", clientIp(req), 8, 300); // 8 tries / 5 min
+  // Brute-force throttle: cap attempts per IPv4 address / IPv6 /64 (ipRateKey),
+  // so rotating addresses inside one IPv6 allocation doesn't reset the budget,
+  // and the flat 400ms delay below isn't the only defense against guessing.
+  // The admin password must still be long and random (>= 128 bits): the stored
+  // DB hash is an unsalted sha256 (see db/README.md).
+  const gate = await rateLimit("admin-unlock", ipRateKey(clientIp(req)), 8, 300); // 8 tries / 5 min
   if (!gate.ok) {
     return NextResponse.json(
       { ok: false, error: "Too many attempts. Wait a bit and try again." },
@@ -34,15 +38,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
-  let password = "";
-  try {
-    const body = (await req.json()) as { password?: unknown };
-    // Trim the entered password too — a copy-paste of the secret often picks up a
-    // leading/trailing space; with both sides trimmed, the right value matches.
-    password = typeof body.password === "string" ? body.password.trim() : "";
-  } catch {
-    // fall through to the failure path
-  }
+  // A password is a short string: cap the body so a large one is never buffered
+  // or parsed. Anything unreadable falls through to the failure path.
+  const parsed = await readJsonCapped(req, 4 * 1024);
+  const body = parsed.ok && parsed.body && typeof parsed.body === "object" ? (parsed.body as { password?: unknown }) : {};
+  // Trim the entered password too — a copy-paste of the secret often picks up a
+  // leading/trailing space; with both sides trimmed, the right value matches.
+  const password = typeof body.password === "string" ? body.password.trim() : "";
 
   // Compare HMACs, not the raw secret: both operands are fixed-length hex, so the
   // compare never runs over the secret directly or leaks its length.

@@ -1,35 +1,292 @@
 @import "tailwindcss";
 
+/* Fonts: next/font/google (layout.tsx) exposes Outfit as --font-outfit and
+   JetBrains Mono as --font-jbmono on <html>. The --font-geist-* names are kept
+   as aliases so older rules that read them keep working. */
 @theme inline {
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-outfit), -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-jbmono), ui-monospace, Menlo, monospace;
+}
 
-  /* Fintech North brand palette (see uploads/DESIGN.md + the Brand & Design
-     System). Warm, editorial register: cream/paper grounds, charcoal ink, and
-     ONE accent — crimson. No navy, no blue: the brand explicitly rejects blue
-     "tech" surfaces. Gold is PRODUCT-ONLY ("money in motion"), reserved for the
-     flow canvas, never chrome. Tailwind utilities (bg-bg, text-ink, text-brand,
-     text-maple, …) read these names; build against the names, not raw hexes. */
-  --color-bg: #f4f0e6; /* Cream — page background (was boardroom #f4f7fb) */
-  --color-panel: #fbf9f3; /* Paper — cards / surfaces (was #ffffff) */
-  --color-soft: #ede7da; /* Warm soft — hovers / faint fills (was #eef3f9) */
-  --color-ink: #1c1c1c; /* Charcoal — primary text (was #0f172a) */
-  --color-muted: #6b6b66; /* Warm muted — secondary text (was slate #475569) */
-  --color-faint: #8a857c; /* Warm faint (was slate #64748b) */
-  --color-line: #e4dfd2; /* Hairline — borders (was #dbe3ee) */
-  --color-navy: #1c1c1c; /* Repurposed to charcoal — the brand has no navy */
-  --color-brand: #C41E3A; /* Canadian Red — the single accent. Governing value per fintechnorth BRAND.md (was #d4203f, was blue #2563eb) */
-  --color-maple: #C41E3A; /* Canadian Red North Star, one Fintech North red across both sites */
-  --color-crimson-glow: #ff2d4d; /* Focus ring / hover glow */
-  --color-gold: #c9962f; /* PRODUCT ONLY — money in motion, the flow canvas */
+/* ─────────────────────────── Design tokens ───────────────────────────
+   Look v2 (2026-09-26), from the owner-approved mockup
+   (agent/claude/2026-09-26/fof-rebrand-mockup/studio-rebrand-v2.html).
+   One set of names, two themes:
+     light (default for everyone)  white chrome, cool grey canvas, white cards
+     dark  (opt-in, sun/moon)      charcoal canvas, #15151c cards
+   <html data-theme="light|dark"> is set before first paint by the inline
+   script in layout.tsx (a stored choice from the top-bar toggle, else light;
+   the system colour scheme is ignored on purpose). Without JS the light
+   values below apply.
+   The chrome (top bar, chat panel) follows the theme: white in light,
+   charcoal in dark. No warm beige surfaces anywhere: cream is dark-theme INK
+   only, never a background.
+   Red is reserved for the North Star, Share and exceptions. Settlement is
+   cobalt. Money is ink (light) or cream (dark). */
+:root {
+  --font: var(--font-outfit), -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: var(--font-jbmono), ui-monospace, Menlo, monospace;
+  /* Figures, counts, badges and small labels: Outfit with tabular numerals, so
+     digits line up without a mono face. Mono is kept for code and key caps only. */
+  --num: var(--font-outfit), -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-geist-sans: var(--font);
+  --font-geist-mono: var(--mono);
+
+  /* brand */
+  --red: #C41E3A;
+  --red-hover: #A91A32;
+  --fn-charcoal: #0a0a0f;
+  --fn-cream: #F5F0EB;
+  --cobalt: #2563EB;
+
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-card: 12px;
+  --r-panel: 14px;
+  --r-xl: 16px;
+  --topbar: 56px;
+  /* The docked assistant scales with the window: 384px on a laptop, down to
+     300px on a tablet, so at 865 wide the map keeps about 60% of the width
+     instead of half (2026-12-07, v1 path step 3). Phones use the bottom sheet
+     and ignore this. */
+  --chat-w: clamp(300px, 36vw, 384px);
+  --gap: 12px;
+  --rail-w: 76px;
+
+  /* Chrome: top bar + assistant panel. White in light. */
+  --chrome-0: #FFFFFF;
+  --chrome-1: #FFFFFF;
+  --chrome-2: #F4F5F7;
+  --chrome-3: #EDEFF2;
+  --chrome-line: #E1E4E9;
+  --chrome-line-2: #CDD2DA;
+  --chrome-text: #111318;
+  --chrome-text-2: #3A3F4A;
+  --chrome-mute: #5F6574;
+  --chrome-dim: #9AA0AC;
+  /* Placeholder / hint text on chrome (AA on the composer ground). */
+  --chrome-hint: #666C7A;
+  --chrome-focus: #111318;
+  --chrome-shadow: 0 2px 6px rgba(16, 24, 40, 0.06), 0 18px 48px rgba(16, 24, 40, 0.14);
+  /* Filled "go" buttons (Send, Draw flow): ink in light, light in dark. */
+  --go-bg: #111318;
+  --go-bg-hover: #2A2F3A;
+  --go-text: #FFFFFF;
+  /* Constellation mark nodes: charcoal on light (BRAND.md), cream on dark. */
+  --mark-node: #1C1C22;
+
+  /* Canvas + cards */
+  --canvas: #F4F5F7;
+  --grid: #C3C8D0;
+  --surface: #FFFFFF;
+  --surface-2: #EDEFF2;
+  --surface-hover: #F4F5F7;
+  --line: #E1E4E9;
+  --line-2: #CDD2DA;
+  --ink: #111318;
+  --ink-2: #3A3F4A;
+  --mute: #5F6574;
+  --dim: #9AA0AC;
+  --track: #EDEFF2;
+  --seg-on: #FFFFFF;
+  --seg-on-ink: #111318;
+  --seg-on-shadow: 0 1px 2px rgba(16, 24, 40, 0.10), 0 0 0 1px rgba(16, 24, 40, 0.05);
+
+  /* Line semantics (edgeStyle.ts reads these names). */
+  --money: #16181D;
+  --msg: #8C929E;
+  --settle: #2563EB;
+  /* Cobalt as small TEXT (role labels, the SETTLES tag). */
+  --settle-text: #2563EB;
+  --exception: #C41E3A;
+  --fee: #B7791F;
+  /* Fee colour as a filled step dot / small text: #B7791F is 3.1:1 with
+     white, so filled fee dots and fee text use this deeper amber. */
+  --fee-strong: #8F5E12;
+  --on-money: #FFFFFF;
+  --on-accent: #FFFFFF;
+  --on-ink: #FFFFFF;
+  --lane: rgba(16, 24, 40, 0.022);
+  --label-bg: #FFFFFF;
+  --label-line: #E1E4E9;
+
+  /* Party roles: accent (top edge, icon, label) and tint (icon tile). */
+  --role-person: #5A6A80;
+  --role-person-t: #EDF0F4;
+  --role-merchant: #0F766E;
+  --role-merchant-t: #E2F2EF;
+  --role-bank: #4B55C8;
+  --role-bank-t: #ECEEFC;
+  --role-network: #7A4FD0;
+  --role-network-t: #F2ECFC;
+  --role-central: #1C1C22;
+  --role-central-t: #1C1C22;
+  --role-central-ic: #FFFFFF;
+  --role-settle: #2563EB;
+  --role-settle-t: #E6EEFD;
+  --role-wallet: #93407F;
+  --role-wallet-t: #F7EAF3;
+
+  --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.07);
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.08);
+  --shadow-float: 0 1px 2px rgba(16, 24, 40, 0.06), 0 6px 18px rgba(16, 24, 40, 0.08);
+  --shadow-md: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.10);
+  --shadow-lg: 0 2px 4px rgba(16, 24, 40, 0.06), 0 16px 40px rgba(16, 24, 40, 0.14);
+  --focus: #111318;
+  /* Red as TEXT (errors, destructive labels). 5.8:1 on white. */
+  --red-text: #C41E3A;
+  --red-soft: rgba(196, 30, 58, 0.08);
+  /* Caution notices (paused, AI-drawn detail): neutral amber, both themes. */
+  --warn-bg: #FFF8EB;
+  --warn-line: #F2DDB0;
+  --warn-text: #7A4B00;
+  --ok-text: #1F7A4A;
+  --scrim: rgba(10, 10, 15, 0.32);
+
+  color-scheme: light;
+}
+
+/* Dark (opt-in) */
+:root[data-theme="dark"] {
+  --chrome-0: #121218;
+  --chrome-1: #1c1c24;
+  --chrome-2: #25252f;
+  --chrome-3: #30303b;
+  --chrome-line: rgba(245, 240, 235, 0.10);
+  --chrome-line-2: rgba(245, 240, 235, 0.18);
+  --chrome-text: #F5F0EB;
+  --chrome-text-2: #E4DED7;
+  --chrome-mute: #A8A39D;
+  --chrome-dim: #77726D;
+  --chrome-hint: #948F89;
+  --chrome-focus: rgba(245, 240, 235, 0.9);
+  --chrome-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 18px 48px rgba(0, 0, 0, 0.6);
+  --go-bg: #EEF0F3;
+  --go-bg-hover: #FFFFFF;
+  --go-text: #0a0a0f;
+  --mark-node: #F5F0EB;
+
+  --canvas: #0a0a0f;
+  --grid: rgba(245, 240, 235, 0.10);
+  --surface: #15151c;
+  --surface-2: #22222b;
+  --surface-hover: #1c1c24;
+  --line: rgba(245, 240, 235, 0.12);
+  --line-2: rgba(245, 240, 235, 0.20);
+  --ink: #F5F0EB;
+  --ink-2: #DDD7D0;
+  --mute: #A09B95;
+  --dim: #6F6B67;
+  --track: #121218;
+  --seg-on: #2a2a34;
+  --seg-on-ink: #F5F0EB;
+  --seg-on-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(245, 240, 235, 0.06);
+
+  --money: #F5F0EB;
+  --msg: #737884;
+  --settle: #5E95FF;
+  --settle-text: #7AA8FF;
+  --exception: #F0566F;
+  --fee: #E3AA45;
+  --fee-strong: #E3AA45;
+  --on-money: #0a0a0f;
+  --on-accent: #0a0a0f;
+  --on-ink: #0a0a0f;
+  --lane: rgba(245, 240, 235, 0.018);
+  --label-bg: #15151c;
+  --label-line: rgba(245, 240, 235, 0.12);
+
+  --role-person: #9DACC2;
+  --role-person-t: rgba(157, 172, 194, 0.16);
+  --role-merchant: #3CBDAE;
+  --role-merchant-t: rgba(60, 189, 174, 0.15);
+  --role-bank: #8E96F7;
+  --role-bank-t: rgba(142, 150, 247, 0.17);
+  --role-network: #B292F5;
+  --role-network-t: rgba(178, 146, 245, 0.17);
+  --role-central: #E6E8EC;
+  --role-central-t: #E6E8EC;
+  --role-central-ic: #0a0a0f;
+  --role-settle: #5E95FF;
+  --role-settle-t: rgba(94, 149, 255, 0.17);
+  --role-wallet: #DB8BC8;
+  --role-wallet-t: rgba(219, 139, 200, 0.16);
+
+  --shadow-sm: 0 1px 0 rgba(0, 0, 0, 0.4);
+  --shadow-card: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.55);
+  --shadow-float: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 10px 28px rgba(0, 0, 0, 0.55);
+  --shadow-lg: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.6);
+  --focus: rgba(245, 240, 235, 0.9);
+  --red-text: #F0677E;
+  --red-soft: rgba(240, 103, 126, 0.12);
+  --warn-bg: rgba(242, 184, 75, 0.10);
+  --warn-line: rgba(242, 184, 75, 0.28);
+  --warn-text: #F2C572;
+  --ok-text: #6FD19A;
+  --scrim: rgba(0, 0, 0, 0.55);
+
+  color-scheme: dark;
+}
+
+/* Party role accents, keyed off data-role (FofNode, RoleTile, the PARTIES
+   key, the landing role chips). --rc = accent, --rt = tile tint, --ri = icon
+   on the tile. Processor reads as a network, correspondent as a bank,
+   regulator as a person-slate neutral. */
+[data-role] {
+  --rc: var(--role-person);
+  --rt: var(--role-person-t);
+  --ri: var(--rc);
+}
+[data-role="merchant"] { --rc: var(--role-merchant); --rt: var(--role-merchant-t); }
+[data-role="bank"],
+[data-role="correspondent"] { --rc: var(--role-bank); --rt: var(--role-bank-t); }
+[data-role="network"],
+[data-role="processor"] { --rc: var(--role-network); --rt: var(--role-network-t); }
+[data-role="central-bank"] { --rc: var(--role-central); --rt: var(--role-central-t); --ri: var(--role-central-ic); }
+[data-role="settlement"] { --rc: var(--role-settle); --rt: var(--role-settle-t); }
+[data-role="wallet"] { --rc: var(--role-wallet); --rt: var(--role-wallet-t); }
+
+/* Tailwind colour names (bg-bg, text-ink, text-muted, text-faint, …) resolve
+   through the same tokens, so they flip with the theme. The hex values are the
+   light defaults; scripts/check-a11y.ts reads them for its AA check, and the
+   dark block below repeats the names with dark values for the same check. */
+@theme {
+  --color-bg: #F4F5F7;
+  --color-panel: #FFFFFF;
+  --color-soft: #EDEFF2;
+  --color-ink: #111318;
+  --color-muted: #5F6574;
+  --color-faint: #5F6574;
+  --color-line: #E1E4E9;
+  --color-navy: #111318;
+  --color-brand: #C41E3A;
+  --color-maple: #C41E3A;
+  --color-crimson-glow: #ff2d4d;
+  --color-gold: #2563EB; /* legacy name: settlement is cobalt now */
+}
+:root[data-theme="dark"] {
+  --color-bg: #0a0a0f;
+  --color-panel: #15151c;
+  --color-soft: #22222b;
+  --color-ink: #F5F0EB;
+  --color-muted: #A09B95;
+  --color-faint: #A09B95;
+  --color-line: rgba(245, 240, 235, 0.12);
+  --color-navy: #F5F0EB;
+  --color-brand: #F0677E;
+  --color-maple: #C41E3A;
 }
 
 html,
 body {
   height: 100%;
-  background: linear-gradient(180deg, #f4f0e6 0%, #fbf9f3 100%);
-  color: #1c1c1c;
-  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font);
+  -webkit-font-smoothing: antialiased;
 }
 
 ::-webkit-scrollbar {
@@ -37,33 +294,29 @@ body {
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #e4dfd2;
+  background: var(--line-2);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* React Flow light-theme tuning */
-.react-flow__controls {
-  box-shadow: 0 2px 8px rgba(28, 28, 28, 0.08);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.react-flow__controls button {
-  background: #ffffff;
-  border-bottom: 1px solid #e4dfd2;
-  fill: #6b6b66;
-}
-.react-flow__controls button:hover {
-  background: #ede7da;
-  fill: #1c1c1c;
+/* React Flow tuning: the canvas is ours (dots in light, a faint grid in
+   dark), React Flow's own chrome is replaced by the floating toolbars. */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-label-background-color: var(--label-bg);
 }
 .react-flow__edge-textbg {
   rx: 4px;
 }
 .react-flow__attribution {
   display: none;
+}
+/* The canvas ground; React Flow's <Background> draws the dot (light) or line
+   (dark) grid over it in --grid. */
+.fof-canvas-bg {
+  background-color: var(--canvas);
 }
 
 /* Streaming assembly — the one animated moment (see DESIGN.md). Nodes and
@@ -120,7 +373,8 @@ body {
   animation: fof-leg-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: var(--leg-delay, 0ms);
 }
-.fof-reveal .fof-leg-chip {
+.fof-reveal .fof-leg-chip,
+.fof-reveal .fof-leg-dot {
   animation: fof-chip-pop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
   animation-delay: var(--leg-delay, 0ms);
 }
@@ -128,9 +382,27 @@ body {
    so the PNG shows fully-drawn legs. (Reduced motion is handled globally below;
    this is the export backstop.) */
 [data-exporting] .react-flow__edge-path,
-[data-exporting] .fof-leg-chip {
+[data-exporting] .fof-leg-chip,
+[data-exporting] .fof-leg-dot {
   animation: none !important;
   stroke-dashoffset: 0 !important;
+}
+/* The export switches to the light theme for the capture; colour transitions
+   would otherwise be caught half way (dark cards with light-theme text). */
+[data-exporting] *,
+[data-exporting] *::before,
+[data-exporting] *::after {
+  transition: none !important;
+}
+/* Hover/selection detail cards are live-only: never captured in an export. */
+[data-exporting] .fof-leg-pop {
+  display: none !important;
+}
+/* Leg markers (step dots, detail cards) paint ABOVE the party cards so an
+   expanded detail card is never hidden under a node. Placement keeps the dots
+   themselves off the cards. */
+.react-flow__edgelabel-renderer {
+  z-index: 1001;
 }
 
 /* One-time click-to-edit hint: a gentle rise + fade so it reads as a calm
@@ -150,20 +422,48 @@ body {
   animation: fof-hint-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* Indeterminate progress sweep for the generating overlay (see
-   GenerationProgress) — a segment slides across the track as the familiar
-   "in progress" cue. Only rendered when motion is allowed; under reduced motion
-   the elapsed counter carries the "not stuck" signal instead. */
-@keyframes fof-gen-sweep {
-  0% {
-    transform: translateX(-110%);
+/* Waiting-state aside swap (GenerationProgress WaitingAside): a quiet fade,
+   no movement. Neutralized by the reduced-motion block below. */
+@keyframes fof-aside-in {
+  from {
+    opacity: 0;
   }
-  100% {
-    transform: translateX(360%);
+  to {
+    opacity: 1;
   }
 }
-.fof-gen-sweep {
-  animation: fof-gen-sweep 1.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+.fof-aside-in {
+  animation: fof-aside-in 400ms ease-out both;
+}
+
+/* The thinking state's one cue: the motif's cobalt coin, breathing on the
+   NorthMark (GenerationProgress, ThinkingPill) or on its own in the chat's
+   status line (.fof-coin-dot). Only added when motion is allowed; under
+   reduced motion the coin sits still and the elapsed counter carries the
+   "not stuck" signal. */
+@keyframes fof-coin-pulse {
+  0%,
+  100% {
+    transform: scale(0.75);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+.fof-coin-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fof-coin-pulse 1.4s ease-in-out infinite;
+}
+.fof-coin-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--settle);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--settle) 18%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -171,7 +471,7 @@ body {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
-    /* Cap infinite animations (pulsing dots, the gen sweep) to a single pass —
+    /* Cap infinite animations (the thinking coin) to a single pass —
        a 0.01ms duration alone still loops forever. */
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
@@ -191,22 +491,6 @@ body {
   }
 }
 
-/* Zoom controls. Visible by DEFAULT so touch users (no hover) always have a
-   zoom affordance — on a phone this is often the only way to zoom. On fine
-   pointers (desktop) they hide until the canvas is hovered/focused to stay
-   clean. On coarse pointers the buttons are sized for a finger (44px). */
-.react-flow__controls {
-  transition: opacity 150ms ease-out;
-}
-@media (hover: hover) and (pointer: fine) {
-  .react-flow__controls {
-    opacity: 0;
-  }
-  .react-flow:hover .react-flow__controls,
-  .react-flow:focus-within .react-flow__controls {
-    opacity: 1;
-  }
-}
 @media (pointer: coarse) {
   .react-flow__controls-button,
   .fof-toolbar-button {
@@ -223,6 +507,17 @@ body {
     min-width: 44px;
     min-height: 44px;
     touch-action: manipulation;
+  }
+
+  /* Step dots stay visually small; an invisible halo gives them a 44px target. */
+  .fof-leg-dot {
+    touch-action: manipulation;
+  }
+  .fof-leg-dot::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+    border-radius: 9999px;
   }
 
   .fof-touch-target {
@@ -243,4 +538,259 @@ body {
   .fof-followup-chip {
     min-height: 44px;
   }
+}
+
+/* Studio keyboard focus (a11y). A visible ring for anything focusable inside
+   the studio that doesn't style its own: :where() keeps specificity at zero so
+   a component's own focus-visible utilities still win. React Flow ships
+   `outline: none` on focused nodes and edges, which left keyboard users with
+   no focus indicator on the canvas; restore one in the brand red. */
+/* The chat composer is excluded: its rounded container shows focus instead
+   (a square ring inside a rounded field read as a glitch, beta 2 LOW). */
+.fof-studio :where(a, button, select, input, textarea:not(#fof-composer), summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.fof-studio .react-flow__node:focus-visible {
+  outline: 2px solid var(--focus) !important;
+  outline-offset: 3px;
+  border-radius: 10px;
+}
+/* A focused connection (QA 2026-10-07: ten tab stops with no visible focus).
+   The leg's own stroke is set inline, so a CSS stroke colour never won, and a
+   black leg in a black focus colour looked unchanged anyway. Thicken it and
+   wrap it in a halo in the focus colour (light on dark, dark on light), which
+   reads on any leg colour. Keeps the leg's own hue and dash. */
+.fof-studio .react-flow__edge:focus-visible {
+  outline: none;
+}
+.fof-studio .react-flow__edge:focus-visible .react-flow__edge-path {
+  stroke-width: 3.5px !important;
+  filter: drop-shadow(0 0 1.5px var(--focus)) drop-shadow(0 0 1.5px var(--focus)) drop-shadow(0 0 1px var(--focus));
+}
+
+/* Zoom, fit and Tidy layout: a compact floating toolbar, bottom-right of the
+   canvas (FlowCanvas renders React Flow's <Controls> with our own buttons).
+   Always visible. While the diagram is cropped at the desktop legibility
+   floor, the fit button also shows its text label. */
+.react-flow__controls.fof-zoom {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  margin: 14px 16px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-float);
+  overflow: visible;
+}
+.react-flow__controls.fof-zoom.horizontal .react-flow__controls-button,
+.react-flow__controls.fof-zoom .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  fill: none;
+}
+.fof-zoom .react-flow__controls-button:hover {
+  background: var(--track);
+  color: var(--ink);
+}
+.fof-zoom .react-flow__controls-button svg {
+  max-width: 16px;
+  max-height: 16px;
+  fill: none;
+}
+.fof-zoom .fof-zoom-value {
+  width: 48px;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.fof-zoom .fof-zoom-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 2px;
+  background: var(--line);
+}
+/* The same weight as the size rule above, so the labelled button really
+   widens (polish: at 30px the "Fit to screen" text spilled over the bar's
+   edge and under the chat column). */
+.react-flow__controls.fof-zoom.fof-controls-cropped .react-flow__controls-button.fof-fit-button {
+  width: auto;
+  gap: 6px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .fof-zoom .react-flow__controls-button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+/* ───────────── Brand lockup (look v2) ─────────────
+   FLOW OF FUNDS in spaced caps, a small red divider, FINTECH NORTH in light
+   spaced caps. Used by the studio top bar and the site header. */
+.fn-wm {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  line-height: 1;
+}
+.fn-wm-a {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.24em;
+  color: var(--chrome-text);
+}
+.fn-wm-rule {
+  width: 2px;
+  height: 16px;
+  margin: 0 12px 0 9px;
+  border-radius: 1px;
+  background: var(--red);
+}
+.fn-wm-b {
+  font-weight: 300;
+  font-size: 11px;
+  letter-spacing: 0.26em;
+  color: var(--chrome-mute);
+}
+@media (max-width: 767.98px) {
+  .fn-wm-a {
+    font-size: 11.5px;
+    letter-spacing: 0.2em;
+  }
+  .fn-wm-rule,
+  .fn-wm-b {
+    display: none;
+  }
+}
+
+/* ───────────── Party cards (look v2) ─────────────
+   White card, 12px radius, 1px hairline, a two-layer shadow and a 3px top
+   edge in the role colour (--rc from data-role). */
+.fof-card {
+  padding: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top-color: var(--rc);
+  border-radius: var(--r-card);
+  box-shadow: inset 0 2px 0 var(--rc), var(--shadow-card);
+}
+.fof-card.compact {
+  padding: 10px;
+  border-radius: 10px;
+}
+.fof-card:hover {
+  border-color: var(--line-2);
+  border-top-color: var(--rc);
+}
+.fof-card-role {
+  color: var(--rc);
+}
+.fof-role-tile {
+  background: var(--rt);
+  color: var(--ri);
+}
+.fof-role-tile[data-role="central-bank"] {
+  box-shadow: 0 2px 6px rgba(10, 10, 15, 0.25);
+}
+
+/* Leg label pills (layout v2): white pill, hairline, a soft pill shadow. */
+.fof-pill {
+  border-color: var(--label-line);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Sun / moon theme switch (ThemeToggle): studio top bar and site header. */
+.fs-theme {
+  display: inline-flex;
+  flex: none;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--chrome-2);
+  border: 1px solid var(--chrome-line);
+}
+.fs-theme button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--chrome-mute);
+}
+.fs-theme button:hover {
+  color: var(--chrome-text);
+}
+.fs-theme button[aria-pressed="true"] {
+  background: var(--chrome-1);
+  color: var(--chrome-text);
+  box-shadow: var(--seg-on-shadow);
+}
+:root[data-theme="dark"] .fs-theme button[aria-pressed="true"] {
+  background: var(--chrome-3);
+}
+/* Phones and touch screens: each half of the switch gets a 44x44 hit area
+   (WCAG 2.5.5) without a bigger pill. An invisible layer grows 9px up and
+   down, and outward to the side away from its twin, so the two areas never
+   overlap (2026-10-02 QA measured 30x26). */
+@media (max-width: 767.98px), (max-height: 500px), (pointer: coarse) {
+  .fs-theme button {
+    position: relative;
+  }
+  .fs-theme button::after {
+    content: "";
+    position: absolute;
+    top: -9px;
+    bottom: -9px;
+    left: 0;
+    right: 0;
+  }
+  .fs-theme button:first-child::after {
+    left: -14px;
+  }
+  .fs-theme button:last-child::after {
+    right: -14px;
+  }
+}
+
+/* The studio's launch screen (bare /studio): the landing's quiet canvas. */
+.fof-launch {
+  background-color: var(--canvas);
+  background-image: radial-gradient(circle at 1px 1px, var(--grid) 1px, transparent 1.4px);
+  background-size: 20px 20px;
+}
+
+/* Separator dots for wrapping rows ("Online banking · Real-time"). Each
+   .fof-dot item draws its own dot in the gap before it; the row clips its left
+   edge, so an item that wraps to the start of a line loses its dot instead of
+   opening the line with one. Use on flex-wrap rows; give the row column-gap 1em. */
+.fof-dots {
+  /* Clip sideways only, so touch hit areas can still reach above and below. */
+  overflow-x: clip;
+  overflow-y: visible;
+  column-gap: 1em;
+}
+.fof-dot {
+  position: relative;
+}
+.fof-dot::before {
+  content: "\00b7";
+  position: absolute;
+  left: -1em;
+  width: 1em;
+  text-align: center;
+  color: var(--mute);
+  pointer-events: none;
 }

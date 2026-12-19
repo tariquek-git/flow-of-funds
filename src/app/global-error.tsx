@@ -52,7 +52,7 @@ export default function GlobalError({
           alignItems: "center",
           justifyContent: "center",
           padding: "16px",
-          background: "linear-gradient(180deg, #f4f0e6 0%, #fbf9f3 100%)",
+          background: "#F6F7F9",
           color: "#1c1c1c",
           fontFamily:
             "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
@@ -68,37 +68,32 @@ export default function GlobalError({
               alignItems: "center",
             }}
           >
-            {/* Inline towel glyph — this boundary can't import components (the
-                layout may be the casualty), so the Don't Panic wink is hand-rolled
-                in SVG with no app dependencies. */}
+            {/* Inline Fintech North constellation (simplified). This boundary
+                can't import components (the layout may be the casualty), so the
+                brand mark is hand-rolled in SVG with no app dependencies. */}
             <svg
-              viewBox="0 0 24 24"
-              width="28"
-              height="28"
-              fill="none"
+              viewBox="0 0 200 200"
+              width="32"
+              height="32"
               aria-hidden
               style={{ marginBottom: "8px" }}
             >
-              <path d="M3 5h18" stroke="#1c1c1c" strokeWidth="1.6" strokeLinecap="round" />
-              <path
-                d="M6 5v12.5a1.5 1.5 0 0 0 1.5 1.5H10V5"
-                stroke="#1c1c1c"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M14 5v14h2.5a1.5 1.5 0 0 0 1.5-1.5V5"
-                stroke="#1c1c1c"
-                strokeWidth="1.6"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M10 8.5h4M10 11h4"
-                stroke="#1c1c1c"
-                strokeWidth="1.2"
-                strokeLinecap="round"
-                opacity="0.55"
-              />
+              <line x1="100" y1="22" x2="100" y2="110" stroke="#C41E3A" strokeWidth="3" opacity="0.6" />
+              <line x1="100" y1="22" x2="38" y2="80" stroke="#1c1c1c" strokeWidth="2" opacity="0.34" />
+              <line x1="100" y1="22" x2="162" y2="72" stroke="#1c1c1c" strokeWidth="2" opacity="0.34" />
+              <line x1="38" y1="80" x2="100" y2="110" stroke="#1c1c1c" strokeWidth="1.6" opacity="0.24" />
+              <line x1="162" y1="72" x2="100" y2="110" stroke="#1c1c1c" strokeWidth="1.6" opacity="0.24" />
+              <line x1="38" y1="80" x2="58" y2="160" stroke="#1c1c1c" strokeWidth="1.4" opacity="0.18" />
+              <line x1="162" y1="72" x2="148" y2="160" stroke="#1c1c1c" strokeWidth="1.4" opacity="0.18" />
+              <line x1="100" y1="110" x2="58" y2="160" stroke="#1c1c1c" strokeWidth="1.4" opacity="0.18" />
+              <line x1="100" y1="110" x2="148" y2="160" stroke="#1c1c1c" strokeWidth="1.4" opacity="0.18" />
+              <line x1="58" y1="160" x2="148" y2="160" stroke="#1c1c1c" strokeWidth="1.2" opacity="0.12" />
+              <circle cx="100" cy="22" r="9" fill="#C41E3A" />
+              <circle cx="38" cy="80" r="6" fill="#1c1c1c" opacity="0.55" />
+              <circle cx="162" cy="72" r="6" fill="#1c1c1c" opacity="0.55" />
+              <circle cx="100" cy="110" r="5" fill="#1c1c1c" opacity="0.45" />
+              <circle cx="58" cy="160" r="4.5" fill="#1c1c1c" opacity="0.35" />
+              <circle cx="148" cy="160" r="4.5" fill="#1c1c1c" opacity="0.35" />
             </svg>
             <h1
               style={{
@@ -109,24 +104,24 @@ export default function GlobalError({
                 color: "#1c1c1c",
               }}
             >
-              Don&rsquo;t Panic.
+              Something went wrong
             </h1>
-            <p style={{ margin: "4px 0 0", fontSize: "12px", fontWeight: 500, color: "#8a857c" }}>
-              The studio needs to reload
+            <p style={{ margin: "4px 0 0", fontSize: "12px", fontWeight: 500, color: "#6B6F78" }}>
+              Flow of Funds · Fintech North
             </p>
           </div>
           <div
             style={{
               borderRadius: "16px",
-              border: "1px solid #e4dfd2",
+              border: "1px solid #E3E5EA",
               background: "#ffffff",
               padding: "20px",
-              boxShadow: "0 8px 30px rgba(28,28,28,0.08)",
+              boxShadow: "0 8px 30px rgba(10,10,15,0.08)",
             }}
           >
-            <p style={{ margin: 0, fontSize: "13px", lineHeight: 1.6, color: "#6b6b66" }}>
-              Something went wrong loading the studio. Your saved flows are untouched.
-              Reload to start a fresh session.
+            <p style={{ margin: 0, fontSize: "13px", lineHeight: 1.6, color: "#6B6F78" }}>
+              The page could not finish loading. Your saved flows are untouched. Try again, or
+              start over to reload with a fresh session.
             </p>
             <div style={{ marginTop: "16px", display: "flex", gap: "8px" }}>
               <button
@@ -148,12 +143,12 @@ export default function GlobalError({
                 onClick={startOver}
                 style={{
                   borderRadius: "8px",
-                  border: "1px solid #e4dfd2",
+                  border: "1px solid #E3E5EA",
                   background: "#ffffff",
                   padding: "8px 14px",
                   fontSize: "12px",
                   fontWeight: 600,
-                  color: "#6b6b66",
+                  color: "#6B6F78",
                   cursor: "pointer",
                 }}
               >
@@ -166,7 +161,7 @@ export default function GlobalError({
                   margin: "12px 0 0",
                   fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
                   fontSize: "10px",
-                  color: "#8a857c",
+                  color: "#6B6F78",
                 }}
               >
                 Reference: {error.digest}

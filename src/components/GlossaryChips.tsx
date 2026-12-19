@@ -1,7 +1,6 @@
 "use client";
 
 import { useId, useState } from "react";
-import Link from "next/link";
 import { matchTerms } from "@/content/match";
 import type { FoFEdge, FoFNode } from "@/lib/schema/flow";
 import type { GlossaryTerm } from "@/content/types";
@@ -13,8 +12,7 @@ import type { GlossaryTerm } from "@/content/types";
  *  - reveals the term's one-line `short` definition on HOVER and on TAP/FOCUS
  *    (a title attr alone is invisible to touch + keyboard, so we use a real
  *    inline popover toggled by both),
- *  - deep-links to /learn/glossary/<slug> via a small ↗ affordance.
- * Warm palette only (cream / charcoal / crimson / gold). Keyboard + aria wired.
+ * Theme tokens only (look v2). Keyboard + aria wired.
  */
 
 function Chip({ term }: { term: GlossaryTerm }) {
@@ -35,7 +33,7 @@ function Chip({ term }: { term: GlossaryTerm }) {
         if (e.pointerType === "mouse") setOpen(false);
       }}
     >
-      <span className="inline-flex items-center overflow-hidden rounded-full border border-[#e8d9a8] bg-[#faf4e4]">
+      <span className="inline-flex items-center overflow-hidden rounded-full border border-[var(--warn-line)] bg-[var(--surface-2)]">
         {/* The definition toggle. A button (not a link) so tap/Enter/Space reveal
             the meaning in place rather than navigating away. */}
         <button
@@ -49,28 +47,16 @@ function Chip({ term }: { term: GlossaryTerm }) {
             if (e.currentTarget.matches(":focus-visible")) setOpen(true);
           }}
           onBlur={() => setOpen(false)}
-          className="px-2 py-0.5 text-[11px] font-medium text-[#6f4a10] transition-colors hover:text-[#a11930] focus:outline-none focus-visible:text-[#a11930]"
+          className="fof-touch-target px-2 py-0.5 text-[11px] font-medium text-[var(--warn-text)] transition-colors hover:text-[var(--ink)] focus:outline-none focus-visible:text-[var(--red-text)]"
         >
           {term.term.split("(")[0].trim()}
         </button>
-        {/* Deep-link to the full glossary entry. Separate target so revealing the
-            definition never costs an accidental navigation. */}
-        <Link
-          href={`/learn/glossary/${term.slug}`}
-          target="_blank"
-          rel="noreferrer"
-          title={`Open the glossary entry for ${term.term.split("(")[0].trim()}`}
-          aria-label={`Open the glossary entry for ${term.term.split("(")[0].trim()}`}
-          className="border-l border-[#e8d9a8] px-1.5 py-0.5 text-[10px] text-[#8a5e00] transition-colors hover:bg-[#f3e6c2] hover:text-[#a11930] focus:outline-none focus-visible:bg-[#f3e6c2]"
-        >
-          <span aria-hidden>↗</span>
-        </Link>
       </span>
       {open && (
         <span
           id={popId}
           role="tooltip"
-          className="absolute left-0 top-full z-20 mt-1 w-[15rem] max-w-[70vw] rounded-md border border-[#e8d9a8] bg-white px-2.5 py-1.5 text-[11px] leading-snug text-[#1c1c1c] shadow-md"
+          className="absolute left-0 top-full z-20 mt-1 w-[15rem] max-w-[70vw] rounded-md border border-[var(--warn-line)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] leading-snug text-[var(--ink)] shadow-md"
         >
           {term.short}
         </span>
@@ -85,7 +71,7 @@ export function GlossaryChips({ element }: { element: FoFNode | FoFEdge }) {
 
   return (
     <div>
-      <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[#6b6b66]">
+      <span className="mb-1 block text-[10px] font-bold uppercase tracking-wide text-[var(--mute)]">
         In plain English
       </span>
       <div className="flex flex-wrap gap-1.5">

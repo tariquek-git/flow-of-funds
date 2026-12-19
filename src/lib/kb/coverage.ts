@@ -1,4 +1,3 @@
-import { FLOW_CATALOG } from "@/lib/flows/catalog";
 import type { FlowOfFunds } from "@/lib/schema/flow";
 import { KB_DOCS, kbCoverageForEdge, type KbSource } from "./knowledge";
 
@@ -40,15 +39,35 @@ export const PAYMENT_RAIL_COVERAGE: PaymentRailCoverage[] = [
   { id: "ca-rtr", label: "Real-Time Rail", region: "Canada", status: "reviewed-template-only", kbDocIds: [], seedIds: ["rtr-instant-ca"], authorityFamilies: ["Payments Canada", "Bank of Canada"], note: "Model as a planned/not-yet-live system until the operator confirms launch." },
   { id: "us-ach", label: "ACH", region: "United States", status: "kb-backed", kbDocIds: ["ach-credit", "ach-returns-sec-codes"], seedIds: ["ach-payroll", "ach-debit-web"], authorityFamilies: ["Nacha", "Federal Reserve"] },
   { id: "us-instant", label: "FedNow and RTP", region: "United States", status: "kb-backed", kbDocIds: ["fednow", "rtp-vs-fednow"], seedIds: ["fednow-b2b", "fednow-p2p", "rtp-b2b"], authorityFamilies: ["Federal Reserve", "The Clearing House"] },
-  { id: "us-fedwire", label: "Fedwire Funds Service", region: "United States", status: "reviewed-template-only", kbDocIds: [], seedIds: ["wire-fx"], authorityFamilies: ["Federal Reserve"], note: "Cross-border template uses Fedwire legs; there is no standalone Fedwire KB document yet." },
+  // 2026-09-30: Fedwire and CHIPS gained a mechanics doc (RTGS vs prefunded real-time net).
+  { id: "us-fedwire", label: "Fedwire Funds Service and CHIPS", region: "United States", status: "kb-backed", kbDocIds: ["fedwire-chips"], seedIds: ["wire-fx"], authorityFamilies: ["Federal Reserve", "The Clearing House"] },
   { id: "cards-visa", label: "Visa four-party credit", region: "Cards", status: "kb-backed", kbDocIds: ["visa-four-party"], seedIds: ["visa-four-party"], authorityFamilies: ["Visa"] },
-  { id: "cards-mastercard", label: "Mastercard credit and debit", region: "Cards", status: "planned", kbDocIds: [], seedIds: [], authorityFamilies: ["Mastercard"], note: "Needs its own primary-source mechanics mapping before production use." },
+  // 2026-09-25: Mastercard credit shares the four-party mechanics doc (settlement
+  // via Mastercard's settlement service and member settlement banks). Debit
+  // (Debit Mastercard, Maestro) is still outside the KB.
+  { id: "cards-mastercard", label: "Mastercard credit", region: "Cards", status: "kb-backed", kbDocIds: ["visa-four-party"], seedIds: [], authorityFamilies: ["Mastercard"], note: "Credit only; Mastercard debit is still outside the KB." },
   { id: "eu-sct-inst", label: "SEPA Instant Credit Transfer", region: "Euro area", status: "kb-backed", kbDocIds: ["sepa-instant-eu"], seedIds: ["sepa-instant-eu"], authorityFamilies: ["European Payments Council", "ECB"] },
   { id: "gb-fps", label: "Faster Payments", region: "United Kingdom", status: "kb-backed", kbDocIds: ["uk-faster-payments"], seedIds: ["uk-faster-payments"], authorityFamilies: ["Pay.UK", "Bank of England"] },
+  { id: "gb-chaps", label: "CHAPS", region: "United Kingdom", status: "kb-backed", kbDocIds: ["uk-chaps"], seedIds: [], authorityFamilies: ["Bank of England"] },
+  // 2026-10-07: UK EMI / prepaid programme safeguarding (QA crew report); mechanics doc, no seed flow.
+  { id: "gb-emi-safeguarding", label: "UK e-money institution and card programme safeguarding", region: "United Kingdom", status: "kb-backed", kbDocIds: ["uk-emi-safeguarding"], seedIds: [], authorityFamilies: ["FCA", "legislation.gov.uk"] },
+  { id: "crypto-bitcoin", label: "Bitcoin (on-chain; Lightning)", region: "Crypto", status: "kb-backed", kbDocIds: ["stablecoin-usdc"], seedIds: [], authorityFamilies: [] },
   { id: "in-upi", label: "UPI", region: "India", status: "kb-backed", kbDocIds: ["india-upi"], seedIds: ["india-upi"], authorityFamilies: ["NPCI", "Reserve Bank of India"] },
   { id: "br-pix", label: "Pix", region: "Brazil", status: "kb-backed", kbDocIds: ["brazil-pix"], seedIds: ["brazil-pix", "brazil-pix-merchant-checkout"], authorityFamilies: ["Banco Central do Brasil"] },
-  { id: "cross-border", label: "SWIFT correspondent wire", region: "Cross-border", status: "kb-backed", kbDocIds: ["cross-border-wire-fx"], seedIds: ["wire-fx"], authorityFamilies: ["SWIFT", "Federal Reserve", "Payments Canada"] },
-  { id: "au-npp", label: "NPP, PayID and PayTo", region: "Australia", status: "planned", kbDocIds: [], seedIds: [], authorityFamilies: ["Reserve Bank of Australia", "Australian Payments Plus"] },
+  { id: "cross-border", label: "SWIFT correspondent wire", region: "Cross-border", status: "kb-backed", kbDocIds: ["cross-border-wire-fx", "swift-timing"], seedIds: ["wire-fx"], authorityFamilies: ["SWIFT", "Federal Reserve", "Payments Canada"] },
+  // 2026-09-30 launch KB round: background docs that improve diagrams, not rails of their own.
+  { id: "fx-hedging", label: "FX conversion and hedging (spot, forward, NDF, CLS)", region: "Cross-border", status: "kb-backed", kbDocIds: ["fx-conversion-hedging"], seedIds: [], authorityFamilies: ["CLS"], note: "Treasury mechanics only; FX always happens at a bank, dealer or MTO, never on a rail." },
+  { id: "crypto-usdc-corridor", label: "USDC cross-border corridor (on-ramp, on-chain, off-ramp)", region: "Crypto", status: "kb-backed", kbDocIds: ["stablecoin-usdc", "usdc-cross-border"], seedIds: [], authorityFamilies: ["Circle", "Banco de México"], note: "SPEI or Pix may be named as the off-ramp payout leg; a purely domestic SPEI flow stays outside the KB." },
+  { id: "cards-dcc", label: "Card DCC, FX and cross-border fees", region: "Cards", status: "kb-backed", kbDocIds: ["card-dcc-cross-border", "visa-four-party"], seedIds: [], authorityFamilies: ["Visa", "Mastercard"], note: "Fee rates are illustrative; DCC is a terminal or checkout exchange, never a network leg." },
+  // 2026-10-01: from real user asks. Domestic rails only; cross-border legs use the wire/MTO doc.
+  { id: "au-npp", label: "NPP, PayID, PayTo and BECS", region: "Australia", status: "kb-backed", kbDocIds: ["australia-npp-becs"], seedIds: [], authorityFamilies: ["Reserve Bank of Australia", "Australian Payments Plus"] },
+  { id: "ph-instapay", label: "InstaPay, PESONet and QR Ph", region: "Philippines", status: "kb-backed", kbDocIds: ["philippines-instapay"], seedIds: [], authorityFamilies: ["Bangko Sentral ng Pilipinas"] },
+  { id: "za-rtc", label: "RTC, PayShap and EFT", region: "South Africa", status: "kb-backed", kbDocIds: ["south-africa-rtc-payshap"], seedIds: [], authorityFamilies: ["South African Reserve Bank", "PayInc"] },
+  // 2026-10-01: retail ETF/share purchase, money and securities legs only.
+  { id: "securities-etf", label: "ETF and share purchases (dealer, CDS / DTCC, T+1 DVP)", region: "Canada and United States", status: "kb-backed", kbDocIds: ["securities-etf-settlement"], seedIds: [], authorityFamilies: ["CIRO", "CDS (TMX)", "SEC", "DTCC"] },
+  // 2026-10-02: remittances to the largest destinations. Names the typical payout
+  // channel per country; the destination's clearing and settlement stay inferred.
+  { id: "remittance-corridors", label: "Remittance corridors: payout channels in the top destinations (India, Mexico, Philippines, China, Pakistan, Bangladesh, Nigeria, Vietnam, Egypt, Guatemala)", region: "Cross-border", status: "kb-backed", kbDocIds: ["remittance-corridors", "cross-border-wire-fx"], seedIds: [], authorityFamilies: ["World Bank / KNOMAD", "Bangladesh Bank", "Reserve Bank of India", "Banco de México"], note: "Payout channel named per country only; local clearing and settlement in these countries is not covered and must carry the inferred warning." },
 ];
 
 /**
@@ -89,27 +108,4 @@ export function evidenceForFlow(flow: FlowOfFunds): ActiveFlowEvidence {
     sources,
     humanReview: null,
   };
-}
-
-/** CI-facing integrity checks for the coverage manifest. */
-export function coverageProblems(): string[] {
-  const problems: string[] = [];
-  const docs = new Map(KB_DOCS.map((doc) => [doc.id, doc]));
-  for (const rail of PAYMENT_RAIL_COVERAGE) {
-    if (rail.status === "kb-backed" && rail.kbDocIds.length === 0) {
-      problems.push(`${rail.id}: kb-backed without a KB document`);
-    }
-    for (const docId of rail.kbDocIds) {
-      const doc = docs.get(docId);
-      if (!doc) problems.push(`${rail.id}: missing KB document ${docId}`);
-      else if (!doc.sources.length) problems.push(`${rail.id}: KB document ${docId} has no sources`);
-    }
-    for (const seedId of rail.seedIds) {
-      if (!FLOW_CATALOG[seedId]) problems.push(`${rail.id}: missing reviewed template ${seedId}`);
-    }
-    if (rail.status === "planned" && (rail.kbDocIds.length || rail.seedIds.length)) {
-      problems.push(`${rail.id}: planned coverage must not point at production KB docs or templates`);
-    }
-  }
-  return problems;
 }

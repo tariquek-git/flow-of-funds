@@ -22,17 +22,29 @@ export const KNOWN_RAILS: readonly string[] = [
   "ACSS / AFT",
   "PAD (Rule H1)",
   "Lynx",
-  // Canada's Real-Time Rail: rulebook approved, phased launch planned for late
-  // 2026 per Payments Canada; not yet live as of mid-2026.
+  // Canada's Real-Time Rail: By-law and Rules in force 24 Aug 2026; launch
+  // not live as of September 2026; phased launch from Q4 2026. OWNER: update on launch day.
+  // https://www.payments.ca/critical-milestone-achieved-law-and-rules-approved-canadas-real-time-rail
   "RTR",
   "ACH",
   "Same-day ACH",
   "Fedwire",
   "FedNow",
   "RTP",
+  // 2026-10-02: the generic card rail, for a card flow whose request names no
+  // network (owner: "it is just the network layer"). Covered by the card
+  // networks doc (knowledge.ts RAW_RAIL_DOC_RULES).
+  "Card network",
   "Visa",
   "Mastercard",
-  "SWIFT wire",
+  // 2026-09-30: SWIFT carries instructions only. Money legs of a wire ride the
+  // currency's settlement system (Fedwire, CHIPS, Lynx, CHAPS, T2) or a book
+  // transfer at the bank that holds the account; "SWIFT wire" invited money
+  // legs on the messaging network.
+  "SWIFT (messaging)",
+  "CHIPS",
+  "CHAPS",
+  "T2",
   "SCT Inst",
   "Faster Payments",
   "UPI",
@@ -40,6 +52,19 @@ export const KNOWN_RAILS: readonly string[] = [
   // SPI: Brazil's instant-payment settlement system at the central bank; the
   // seed Pix flow rails its switch and settlement legs on it.
   "SPI",
+  // 2026-10-01: country docs (philippines-instapay, australia-npp-becs,
+  // south-africa-rtc-payshap) and the XRP bridge paragraph.
+  "InstaPay",
+  "PESONet",
+  "NPP",
+  "BECS",
+  "PayShap",
+  "XRP Ledger",
+  // 2026-10-01: securities settlement (ETF purchases): CDS's CDSX, DTCC's
+  // NSCC / DTC, and the Fed's National Settlement Service for the net cash.
+  "CDSX",
+  "NSCC / DTC",
+  "NSS",
   "USDC (ERC-20)",
   "Public blockchain",
   "Book transfer / ledger",
@@ -50,7 +75,7 @@ export const MESSAGE_STANDARDS: readonly string[] = [
   "ISO 20022",
   "ISO 8583",
   "Nacha (CCD/PPD/WEB)",
-  "SWIFT MT103",
+  "SWIFT pacs.008",
   "EDI 820",
   "Proprietary API",
 ];
@@ -111,16 +136,33 @@ const RAIL_TIMINGS: { pattern: RegExp; timings: string[] }[] = [
   // UK Faster Payments: near-real-time credit to the payee; interbank positions
   // settle later via deferred net cycles at the Bank of England.
   { pattern: /faster payments/i, timings: ["Near-real-time", "Seconds"] },
+  // NPP: payee credited in seconds, each payment settled gross in the RBA FSS.
+  { pattern: /\bnpp\b|osko|payto|payid/i, timings: ["Real-time (irrevocable)", "Real-time gross", "Seconds"] },
+  // InstaPay / PayShap: payee credited in seconds, banks settle later in cycles.
+  { pattern: /instapay|payshap|\brtc\b/i, timings: ["Near-real-time", "Seconds", "Intraday"] },
+  { pattern: /xrp/i, timings: ["Seconds"] },
+  // Securities: units and cash settle T+1, delivery versus payment; the cash
+  // nets per participant and settles end of day (CDSX over Lynx; DTC via NSS).
+  { pattern: /cdsx|\bcds\b|nscc|\bdtc\b|\bnss\b/i, timings: ["T+1", "Batch (end of day)"] },
+  // PESONet / BECS: batches netted and settled the same day in the RTGS.
+  { pattern: /pesonet|becs|direct entry/i, timings: ["same-day net cycle, deferred net posting", "Batch (end of day)"] },
   // On-chain transfers (USDC or other tokens): included in a block quickly,
   // treated as final after N confirmations.
   { pattern: /usdc|stablecoin|erc.?20|on.?chain|blockchain/i, timings: ["Final after N confirmations", "Seconds"] },
   // Interac e-Transfer: near-real-time to the recipient; interbank settlement
-  // is deferred bilateral net, completing the next business day.
+  // is deferred bilateral net, paid over Lynx by the next business day
+  // (Interac e-Transfer PPS self-assessment, 2026).
   { pattern: /e-?transfer/i, timings: ["Near-real-time", "T+1", "Deferred bilateral net"] },
   // Deferred multilateral net batches posted to an RTGS (e.g. NPCI's MNSB file
   // into RBI RTGS for UPI). Must precede the generic RTGS rule below.
   { pattern: /mnsb|multilateral net/i, timings: ["same-day net cycle, deferred net posting"] },
-  { pattern: /fedwire|lynx|swift|wire|rtgs/i, timings: ["Same day (RTGS)", "Real-time gross", "Intraday"] },
+  // SWIFT is messaging: a leg railed on it is an instruction, never settlement.
+  { pattern: /swift/i, timings: ["Real-time message"] },
+  // CHIPS: prefunded real-time NET settlement with intraday finality on
+  // release (not an RTGS); residual positions funded over Fedwire at the
+  // 6:00 p.m. ET close for payment messages.
+  { pattern: /\bchips\b/i, timings: ["Intraday", "Real-time"] },
+  { pattern: /fedwire|lynx|chaps|\bt2\b|target2|wire|rtgs/i, timings: ["Same day (RTGS)", "Real-time gross", "Intraday"] },
   { pattern: /same.?day ach/i, timings: ["Same day (ACH)", "T+1"] },
   {
     pattern: /\bach\b|\beft\b|acss|\baft\b|\bpad\b|nacha|pre-?authorized/i,

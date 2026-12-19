@@ -1,25 +1,46 @@
-import { Coins, MessageSquare, Percent, ShieldCheck, Undo2, type LucideIcon } from "lucide-react";
-import { legendCategory } from "@/lib/diagram/layout";
+import { ArrowLeftRight, Banknote, Coins, DollarSign, Mail, MessageSquare, Percent, Undo2, type LucideIcon } from "lucide-react";
+import { edgeKind, type EdgeKind } from "@/lib/diagram/edgeStyle";
+import type { FoFEdge } from "@/lib/schema/flow";
 
 /**
- * One glyph per legend bucket — a non-colour, greyscale-legible channel that
- * says WHAT a leg does (authorize / settle / fee / refund / message), redundant
- * with edgeColor() so the meaning survives mono print, low vision, and
- * colour-blindness (where the warm palette collapses: fee-maple and
- * chargeback-crimson sit at the same luminance). Keyed by legendCategory() so
- * it stays in lockstep with edgeColor() + EDGE_LEGEND. Swap the map, not the
- * call sites, to re-theme glyphs per use case.
+ * One glyph per drawn kind: a non-colour, greyscale-legible channel that says
+ * WHAT a leg does (money moves / settles / fee / refund / message only),
+ * redundant with the stroke colour and dash so the meaning survives mono
+ * print, low vision and colour-blindness. Keyed by edgeKind() so it stays in
+ * lockstep with the canvas, the legend and the Steps list.
  */
-export const EDGE_GLYPH: Record<string, LucideIcon> = {
-  auth: ShieldCheck, // authorization / clearing / transfer — the approval to move
-  settlement: Coins, // settlement / funding — value actually landing
-  fee: Percent, // fee / interchange — a cut taken
-  refund: Undo2, // refund / chargeback — money going back
-  message: MessageSquare, // notification / reconciliation — information, not value
+export const EDGE_GLYPH: Record<EdgeKind, LucideIcon> = {
+  money: Banknote, // value moves
+  settlement: Coins, // settlement / funding: value landing
+  fee: Percent, // a fee paid on its own
+  netted: Percent, // a fee netted inside settlement
+  exception: Undo2, // refund / chargeback: money going back
+  message: MessageSquare, // instruction or notice: information, not value
 };
 
-/** The activity glyph for an edge type, resolved through its legend bucket.
-    Falls back to the auth glyph, matching legendCategory()'s own fallback. */
-export function edgeGlyphFor(type: string): LucideIcon {
-  return EDGE_GLYPH[legendCategory(type)] ?? ShieldCheck;
+/** The glyph for a leg, resolved through its drawn kind. */
+export function edgeGlyphFor(edge: Pick<FoFEdge, "type" | "layers" | "label">): LucideIcon {
+  return EDGE_GLYPH[edgeKind(edge)];
+}
+
+/**
+ * The small type cue on a step number (pill on the canvas, row in the Steps
+ * list): "$" money, an envelope for a message only, left-right arrows for
+ * settlement or funding, "%" for a fee, a return arrow for a refund. Same
+ * kinds as EDGE_GLYPH and the line colours, drawn as plain strokes in the
+ * number's own colour, so it adds no colour of its own. Decorative: the words
+ * ("money step 2") are carried by stepCueText().
+ */
+export const STEP_CUE_ICON: Record<EdgeKind, LucideIcon> = {
+  money: DollarSign,
+  settlement: ArrowLeftRight,
+  fee: Percent,
+  netted: Percent,
+  exception: Undo2,
+  message: Mail,
+};
+
+export function StepCue({ kind, size = 9 }: { kind: EdgeKind; size?: number }) {
+  const Icon = STEP_CUE_ICON[kind];
+  return <Icon size={size} strokeWidth={2.6} aria-hidden focusable="false" className="shrink-0" data-step-cue={kind} />;
 }

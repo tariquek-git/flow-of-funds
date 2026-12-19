@@ -5,7 +5,7 @@
  * glossary terms that actually apply, so the ElementEditor can render them as
  * "in plain English" chips. Reuses the shipped {@link GLOSSARY}; authors nothing.
  *
- * Design stance: CONSERVATIVE, exactly like flows/seedMatch.ts. A wrong chip is
+ * Design stance: CONSERVATIVE. A wrong chip is
  * the only real failure mode, so matching is WHOLE-WORD / whole-phrase against a
  * space-padded blob of the element's fields. Short tokens (ach, rtp, fbo, ...)
  * never fire inside another word ("ach" inside "attach", "fbo" inside "fbology").
@@ -18,8 +18,7 @@ import type { FoFEdge, FoFNode } from "@/lib/schema/flow";
 /** Max chips to show. Small on purpose: this is a nudge, not a reading list. */
 const MAX_TERMS = 5;
 
-/** Lowercase, strip punctuation to single spaces, collapse runs. Mirrors the
- *  normalize() in flows/seedMatch.ts so matching behaves identically. */
+/** Lowercase, strip punctuation to single spaces, collapse runs. */
 function normalize(s: string): string {
   return s
     .toLowerCase()

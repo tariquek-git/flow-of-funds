@@ -15,7 +15,7 @@ import type { ReactNode } from "react";
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return text.split(/(\*\*[^*]+\*\*)/g).map((part, j) =>
     part.startsWith("**") && part.endsWith("**") ? (
-      <strong key={`${keyPrefix}-${j}`} className="font-semibold text-slate-900">
+      <strong key={`${keyPrefix}-${j}`} className="font-semibold text-[var(--ink)]">
         {part.slice(2, -2)}
       </strong>
     ) : (
@@ -87,7 +87,7 @@ export function renderText(text: string): ReactNode {
 
     if (block.kind === "ol") {
       return (
-        <ol key={i} className={`${spaced} list-decimal space-y-1 pl-5 marker:text-slate-400`}>
+        <ol key={i} className={`${spaced} list-decimal space-y-1 pl-5 marker:text-[var(--mute)]`}>
           {block.items.map((item, k) => (
             <li key={k} className="pl-0.5">
               {renderInline(item, `${i}-${k}`)}
@@ -99,7 +99,7 @@ export function renderText(text: string): ReactNode {
 
     if (block.kind === "ul") {
       return (
-        <ul key={i} className={`${spaced} list-disc space-y-1 pl-5 marker:text-slate-400`}>
+        <ul key={i} className={`${spaced} list-disc space-y-1 pl-5 marker:text-[var(--mute)]`}>
           {block.items.map((item, k) => (
             <li key={k} className="pl-0.5">
               {renderInline(item, `${i}-${k}`)}

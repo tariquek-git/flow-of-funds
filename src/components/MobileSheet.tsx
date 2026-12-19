@@ -70,10 +70,10 @@ export function MobileSheet({
         type="button"
         aria-label={`Close ${label}`}
         onClick={onClose}
-        className="fixed inset-0 z-[44] bg-slate-900/30 backdrop-blur-[1px]"
+        className="fixed inset-0 z-[44] bg-[var(--scrim)] backdrop-blur-[1px]"
       />
       <div
-        className="fixed inset-x-0 bottom-0 z-[45] flex flex-col rounded-t-2xl border-t border-[#e4dfd2] bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(28,28,28,0.14)]"
+        className="fixed inset-x-0 bottom-0 z-[45] flex flex-col rounded-t-2xl border-t border-[var(--line)] bg-[var(--surface)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-md)]"
         style={{ maxHeight: `${maxVh}dvh` }}
       >
         <button
@@ -82,7 +82,7 @@ export function MobileSheet({
           onClick={onClose}
           className="flex h-7 shrink-0 items-center justify-center"
         >
-          <span className="h-1.5 w-10 rounded-full bg-slate-300" aria-hidden />
+          <span className="h-1.5 w-10 rounded-full bg-[var(--line-2)]" aria-hidden />
         </button>
         <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       </div>

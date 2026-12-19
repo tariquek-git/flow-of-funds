@@ -2,7 +2,7 @@
  * Best-effort visitor classification for owner analytics: which organization a
  * request came from, and whether it looks like a bot/crawler. Resolve-then-discard
  * by design — the IP is read transiently to call the lookup provider and is never
- * stored, matching the privacy page's "no IP address stored" promise. Everything
+ * stored. The short privacy page does not name this lookup. Everything
  * here is fail-open: a missing token, a timeout, or a lookup error all just yield
  * `null`/`false` rather than throwing, since visitor classification must never
  * break logging or the response path.

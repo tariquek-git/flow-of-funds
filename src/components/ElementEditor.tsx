@@ -4,13 +4,17 @@ import { useEffect, useState } from "react";
 import { Trash2, X } from "lucide-react";
 import { track } from "@/lib/analytics";
 import { KNOWN_RAILS, MESSAGE_STANDARDS, suggestTimings, TIMING_OPTIONS } from "@/lib/kb/rails";
-import { EdgeTypeSchema, type FoFEdge, type FoFNode } from "@/lib/schema/flow";
+import { countryName } from "@/lib/schema/countries";
+import { CURRENCY_OPTIONS, CustodyKindSchema, EdgeLayerSchema, EdgeTypeSchema, JurisdictionSchema, MoneyKindSchema, type FoFEdge, type FoFNode } from "@/lib/schema/flow";
 import { elementProvenance } from "@/lib/export/exhibit";
 import { useStudio } from "@/lib/state/store";
 import { useIsMobile } from "@/lib/state/useIsMobile";
 import { MobileSheet } from "./MobileSheet";
 import { ProvenanceMarker, provenanceAria } from "./ProvenanceMarker";
+import { edgeLayers } from "@/lib/diagram/layout";
 import { GlossaryChips } from "./GlossaryChips";
+import { ELEMENT_EDITOR_ID } from "./useStepsPanel";
+import { ElementExplainer } from "./ElementExplainer";
 
 /**
  * Direct-manipulation editor: click any node or edge and change every field
@@ -36,42 +40,52 @@ const fieldCls =
   // text-[16px] on mobile is load-bearing for safety, not just ergonomics: a
   // sub-16px input triggers iOS Safari auto-zoom on focus, which re-fires the
   // viewport resize → canvas refit loop. Desktop keeps the compact 12px.
-  "w-full rounded-md border border-[#e4dfd2] bg-white px-2 py-1 text-[12px] text-[#1c1c1c] focus:border-[#C41E3A] focus:outline-none focus:ring-1 focus:ring-[#C41E3A]/20 max-md:py-1.5 max-md:text-[16px]";
-const labelCls = "mb-0.5 block text-[10px] font-bold uppercase tracking-wide text-[#6b6b66]";
+  "w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-[12px] text-[var(--ink)] focus:border-[var(--focus)] focus:outline-none focus:ring-1 focus:ring-[var(--focus)]/20 max-md:py-1.5 max-md:text-[16px]";
+const labelCls = "mb-0.5 block text-[10px] font-bold uppercase tracking-wide text-[var(--mute)]";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div>
+    <label className="block">
       <span className={labelCls}>{label}</span>
       {children}
-    </div>
+    </label>
   );
 }
 
 export function ElementEditor() {
   const flow = useStudio((s) => s.flow);
   const selected = useStudio((s) => s.selected);
+  const busy = useStudio((s) => s.busy);
   const select = useStudio((s) => s.select);
   const isMobile = useIsMobile();
+  const mode = useStudio((s) => s.inspectMode);
   if (!flow || !selected) return null;
   const node = selected.kind === "node" ? flow.nodes.find((n) => n.id === selected.id) : null;
   const edge = selected.kind === "edge" ? flow.edges.find((e) => e.id === selected.id) : null;
   if (!node && !edge) return null;
-  const body = (
+  // First click explains; editing sits behind the explainer's "Edit" button
+  // (beta 2026-09-24). Adding a party or connection opens straight into edit.
+  const explaining = mode === "explain";
+  const what = node ? "party" : "step";
+  const regionLabel = explaining ? `About this ${what}` : `Edit ${what}`;
+  const body = explaining ? (
+    <ElementExplainer key={`${selected.kind}:${selected.id}`} node={node} edge={edge} asSheet={isMobile} />
+  ) : (
     <>
+      <fieldset disabled={busy} className="contents">
       {node && <NodeEditor key={node.id} node={node} />}
       {edge && <EdgeEditor key={edge.id} edge={edge} />}
+      </fieldset>
     </>
   );
-  // Mobile: a bottom sheet — the canvas refits the tapped element into the top
-  // band above it (see FlowCanvas selection y-bias). Desktop: the right-anchored
-  // panel, clamped to the viewport so it never runs off the edge.
+  // Mobile keeps the bottom sheet. Desktop docks the same editor on the chosen
+  // side, without remounting its fields when the side changes.
   if (isMobile) {
     return (
       <MobileSheet
         open
         onClose={() => select(null)}
-        label={`Edit ${node ? "party" : "leg"}`}
+        label={regionLabel}
         maxVh={62}
       >
         {body}
@@ -79,19 +93,40 @@ export function ElementEditor() {
     );
   }
   return (
-    <div className="absolute right-4 top-16 z-20 flex max-h-[calc(100%-96px)] w-[min(20rem,calc(100vw-2rem))] flex-col rounded-xl border border-[#e4dfd2] bg-white shadow-lg">
+    // a11y: a named region the Steps panel can move focus into. Escape closes
+    // it even from inside a text field; blurring first commits the pending
+    // edit (fields save on blur) before the editor unmounts.
+    <div
+      id={ELEMENT_EDITOR_ID}
+      role="region"
+      aria-label={regionLabel}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        select(null);
+      }}
+      // The inspector: a right-hand panel the full height of the canvas area.
+      // It overlays the canvas (the canvas pans the selection into the visible
+      // part instead of refitting), and closes on Esc or deselect.
+      data-fof-chrome
+      className="absolute bottom-0 right-0 top-0 z-[35] flex w-[340px] max-w-[calc(100vw-2rem)] flex-col border-l border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-md)]">
       {body}
     </div>
   );
 }
 
+/** Keep the editable payment details in reach, with supporting evidence nearby. */
 function EditorShell({
   heading,
   kind,
+  intro,
   children,
 }: {
   heading: string;
   kind: "node" | "edge";
+  intro?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const select = useStudio((s) => s.select);
@@ -99,54 +134,83 @@ function EditorShell({
   const send = useStudio((s) => s.send);
   const busy = useStudio((s) => s.busy);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showEvidence, setShowEvidence] = useState(false);
 
   return (
     <>
-      <header className="flex items-start justify-between gap-2 border-b border-[#ede7da] px-3.5 py-2">
+      <header className="flex items-start justify-between gap-2 border-b border-[var(--line)] px-3.5 py-2">
         <div className="min-w-0">
-          <span className="block text-[10px] font-bold uppercase tracking-wide text-[#6b6b66]">
-            Edit {kind === "node" ? "party" : "leg"}
+          <span className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-[var(--mute)]">
+            Edit {kind === "node" ? "party" : "step"}
+            <button
+              type="button"
+              onClick={() => useStudio.getState().setInspectMode("explain")}
+              className="rounded px-1 text-[10px] font-semibold normal-case tracking-normal text-[var(--red-text)] underline-offset-2 hover:underline"
+            >
+              Back to explanation
+            </button>
           </span>
-          <span className="block truncate text-[12.5px] font-semibold leading-tight text-[#1c1c1c]">
+          <span className="block truncate text-[12.5px] font-semibold leading-tight text-[var(--ink)]">
             {heading}
           </span>
         </div>
-        <button
-          onClick={() => select(null)}
-          title="Close editor (Esc)"
-          className="-mr-1 mt-0.5 shrink-0 rounded-md p-1 text-[#8a857c] transition-colors hover:bg-[#ede7da] hover:text-[#1c1c1c]"
-        >
-          <X size={13} />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => select(null)}
+            aria-label="Close editor"
+            title="Close editor (Esc)"
+            className="-mr-1 mt-0.5 shrink-0 rounded-md p-1 text-faint transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--ink)]"
+          >
+            <X size={13} />
+          </button>
+        </div>
       </header>
-      <div className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">{children}</div>
-      <footer className="flex items-center gap-1.5 border-t border-[#ede7da] px-3.5 py-2.5">
+      <div className="flex-1 space-y-2.5 overflow-y-auto px-3.5 py-3">
+        <p className="text-[10px] text-[var(--mute)]">Changes save when you choose a value or leave a text field.</p>
+        <div className="space-y-2.5">{children}</div>
+        <div className="rounded-md border border-[var(--line)]">
+          <button
+            type="button"
+            aria-expanded={showEvidence}
+            onClick={() => setShowEvidence((v) => !v)}
+            className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-[11px] font-semibold text-[var(--mute)] transition-colors hover:text-[var(--ink)]"
+          >
+            Evidence and terms
+            <span aria-hidden>{showEvidence ? "▴" : "▾"}</span>
+          </button>
+          {showEvidence && (
+            <div className="space-y-2.5 border-t border-[var(--line)] px-2.5 py-2.5">
+              {intro}
+            </div>
+          )}
+        </div>
         <button
           onClick={() => send(`Explain the ${kind} "${heading}" in this flow.`, "explain")}
           disabled={busy}
-          className="flex-1 rounded-md bg-[#1c1c1c] px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-[#a11930] disabled:opacity-40"
+          className="w-full rounded-md bg-[var(--go-bg)] px-2 py-1.5 text-[11px] font-semibold text-[var(--go-text)] hover:opacity-90 disabled:opacity-40"
         >
           Explain with AI
         </button>
-        <button
-          disabled={busy}
-          onClick={() => {
-            if (confirmDelete) removeSelected();
-            else {
-              setConfirmDelete(true);
-              setTimeout(() => setConfirmDelete(false), 2500);
-            }
-          }}
-          className={`flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-semibold disabled:opacity-40 ${
-            confirmDelete
-              ? "border-[#C41E3A] bg-[#C41E3A] text-white"
-              : "border-[#e4dfd2] text-[#C41E3A] hover:bg-[#C41E3A]/10"
-          }`}
-        >
-          <Trash2 size={12} />
-          {confirmDelete ? "Confirm" : "Delete"}
-        </button>
-      </footer>
+        <div className="flex justify-end border-t border-[var(--line)] pt-2">
+          <button
+            disabled={busy}
+            onClick={() => {
+              if (confirmDelete) removeSelected();
+              else {
+                setConfirmDelete(true);
+                setTimeout(() => setConfirmDelete(false), 2500);
+              }
+            }}
+            className={`flex items-center gap-1 rounded-md border px-2 py-1.5 text-[11px] font-semibold disabled:opacity-40 ${
+              confirmDelete ? "border-[var(--red)] bg-[var(--red)] text-white" : "border-[var(--line)] text-[var(--red-text)] hover:bg-[var(--red)]/10"
+            }`}
+          >
+            <Trash2 size={12} />
+            {confirmDelete ? "Confirm" : "Delete"}
+          </button>
+        </div>
+      </div>
     </>
   );
 }
@@ -161,13 +225,14 @@ function firstUrl(text: string): string | undefined {
 /**
  * Provenance ROW — the tap-to-trust payoff, at the top of the node/edge editor.
  * Three honest tiers, in trust order, each in the brand's warm, easy-going voice:
- *   verified    → calm gold. A seed fact (optionally with a cited source).
- *   kb-grounded → amber-gold. An AI leg whose RAIL is documented in our knowledge
+ *   verified    → neutral. A seed fact (optionally with a cited source).
+ *   kb-grounded → neutral. An AI leg whose RAIL is documented in our knowledge
  *                 base. HONEST: the rail is sound, the AI drew this leg, so the
  *                 details still want a look. NOT an audited "Verified" stamp.
- *   inferred    → maple/amber caution. Beyond the knowledge base, so verify.
+ *   inferred    → amber caution. Beyond the knowledge base, so verify.
  * The confidence marker shows when known; the source links out (verified: the
- * footnote; kb-grounded: the KB doc's source). Warm palette only; no em dashes.
+ * footnote; kb-grounded: the KB doc's source). Neutral for curated and
+ * KB-grounded, amber only for AI-inferred; no em dashes.
  */
 function ProvenanceRow({ kind, id }: { kind: "node" | "edge"; id: string }) {
   const flow = useStudio((s) => s.flow);
@@ -190,40 +255,40 @@ function ProvenanceRow({ kind, id }: { kind: "node" | "edge"; id: string }) {
 
   // Honest headline per tier. For kb-grounded the RAIL is the grounded thing, not
   // the AI's leg — so the headline says so without sounding like a vouch.
-  const headline = verified
+  const headline = prov.userEdited ? "Changed by you" : verified
     ? sourceText
-      ? "Curated element · source linked"
-      : "Curated template element"
+      ? "From a curated example · source linked"
+      : "From a curated example"
     : grounded
-      ? "Rail's in our knowledge base"
-      : "AI's best guess, worth a look";
+      ? "Drawn by AI on a payment system we have notes on"
+      : "Drawn by AI, check details";
 
   // Warm, honest body copy. kb-grounded must make clear the AI wrote THIS leg;
   // inferred owns up that it went beyond what we have on file. (When grounded
   // has a doc, the body is rendered inline below so the short label can link.)
-  const body = grounded
+  const body = prov.userEdited ? "Your edit. We keep it." : grounded
     ? shortLabel
       ? undefined
-      : "The rail is in our knowledge base. The AI sketched this leg, so give the details a quick look."
+      : "We have notes on this payment system. Check this connection against your own setup."
     : !verified
-      ? "This one's beyond our notes, so it's the AI's best guess. Give it a look before you lean on it."
-      : "A fixed template supplied this element. That origin is not a claim-verification or human-review record.";
+      ? "We don't have a source for this part. Check it against your own setup."
+      : "This part comes from one of our curated examples. Real programs vary.";
 
   return (
     <div
       className={`rounded-md border px-2 py-1.5 ${
-        verified
-          ? "border-[#ead9ad] bg-[#faf4e4]"
-          : grounded
-            ? "border-[#e6c98f] bg-[#fbf2dc]"
-            : "border-amber-200 bg-amber-50/80"
+        // Calm provenance: curated and KB-grounded are neutral; amber is kept
+        // for the one tier that needs a second look (AI-inferred, no source).
+        verified || grounded
+          ? "border-[var(--line)] bg-[var(--surface-2)]"
+          : "border-[var(--warn-line)] bg-[var(--warn-bg)]/80"
       }`}
     >
       <div className="flex items-center gap-1.5">
         <ProvenanceMarker provenance={prov} size={13} className="shrink-0" />
         <span
           className={`text-[11px] font-semibold leading-tight ${
-            verified ? "text-[#6f4a10]" : grounded ? "text-[#7a5310]" : "text-amber-900"
+            verified || grounded ? "text-[var(--ink-2)]" : "text-[var(--warn-text)]"
           }`}
         >
           {headline}
@@ -231,11 +296,9 @@ function ProvenanceRow({ kind, id }: { kind: "node" | "edge"; id: string }) {
         {prov.confidence && (
           <span
             className={`ml-auto rounded-sm px-1 py-px text-[9px] font-bold uppercase tracking-wide ${
-              verified
-                ? "bg-[#efe1b8] text-[#8a5e00]"
-                : grounded
-                  ? "bg-[#f0dcae] text-[#7a5310]"
-                  : "bg-amber-100 text-amber-800"
+              verified || grounded
+                ? "bg-[var(--line)] text-[var(--ink-2)]"
+                : "bg-[var(--warn-bg)] text-[var(--warn-text)]"
             }`}
           >
             {prov.confidence}
@@ -247,7 +310,7 @@ function ProvenanceRow({ kind, id }: { kind: "node" | "edge"; id: string }) {
           body sentence and links it (full title on the tooltip); inferred is a
           plain caution. */}
       {verified && sourceText ? (
-        <p className="mt-1 text-[10.5px] leading-snug text-[#6b6b66]">
+        <p className="mt-1 text-[10.5px] leading-snug text-[var(--mute)]">
           {sourceText}
           {url ? (
             <>
@@ -256,15 +319,15 @@ function ProvenanceRow({ kind, id }: { kind: "node" | "edge"; id: string }) {
                 href={url}
                 target="_blank"
                 rel="noreferrer"
-                className="font-medium text-[#C41E3A] underline-offset-2 hover:underline"
+                className="font-medium text-[var(--red-text)] underline-offset-2 hover:underline"
               >
                 source
               </a>
             </>
           ) : null}
         </p>
-      ) : grounded && shortLabel ? (
-        <p className="mt-1 text-[10.5px] leading-snug text-[#6b6b66]">
+      ) : grounded && shortLabel && !prov.userEdited ? (
+        <p className="mt-1 text-[10.5px] leading-snug text-[var(--mute)]">
           Built on our{" "}
           {url ? (
             <a
@@ -272,17 +335,17 @@ function ProvenanceRow({ kind, id }: { kind: "node" | "edge"; id: string }) {
               target="_blank"
               rel="noreferrer"
               title={sourceText}
-              className="font-medium text-[#C41E3A] underline-offset-2 hover:underline"
+              className="font-medium text-[var(--red-text)] underline-offset-2 hover:underline"
             >
               {shortLabel}
             </a>
           ) : (
             <span title={sourceText !== shortLabel ? sourceText : undefined}>{shortLabel}</span>
           )}{" "}
-          notes. The AI sketched this leg, so give the details a quick look.
+          notes. Check this connection against your own setup.
         </p>
       ) : body ? (
-        <p className="mt-1 text-[10.5px] leading-snug text-[#6b6b66]">{body}</p>
+        <p className="mt-1 text-[10.5px] leading-snug text-[var(--mute)]">{body}</p>
       ) : null}
       <span className="sr-only">{provenanceAria(prov)}</span>
     </div>
@@ -291,16 +354,40 @@ function ProvenanceRow({ kind, id }: { kind: "node" | "edge"; id: string }) {
 
 function NodeEditor({ node }: { node: FoFNode }) {
   const editNode = useStudio((s) => s.editNode);
+  const connectParties = useStudio((s) => s.connectParties);
   const flow = useStudio((s) => s.flow);
+  const destinations = flow?.nodes.filter((n) => n.id !== node.id) ?? [];
+  const [destination, setDestination] = useState("");
   const annotations =
     flow?.annotations?.filter((a) => a.targetType === "node" && a.targetId === node.id) ?? [];
   const commit = (patch: Record<string, unknown>) => editNode(node.id, patch);
+  const editCustody = (key: keyof NonNullable<FoFNode["custody"]>, value: string | undefined) => {
+    const next = { ...node.custody, [key]: value };
+    commit({ custody: Object.values(next).some((v) => v !== undefined) ? next : undefined });
+  };
 
   return (
-    <EditorShell heading={node.label} kind="node">
-      <ProvenanceRow kind="node" id={node.id} />
-      <GlossaryChips element={node} />
-      <Field label="Label">
+    <EditorShell
+      heading={node.label}
+      kind="node"
+      intro={
+        <>
+          <ProvenanceRow kind="node" id={node.id} />
+          <GlossaryChips element={node} />
+          {annotations.map((a) => (
+            <p
+              key={a.id}
+              className={`rounded-md px-2 py-1.5 text-[11px] leading-snug ${
+                a.type === "warning" ? "bg-[var(--warn-bg)] text-[var(--warn-text)]" : "bg-[var(--surface-2)] text-[var(--ink)]"
+              }`}
+            >
+              {a.text}
+            </p>
+          ))}
+        </>
+      }
+    >
+      <Field label="Party name">
         <input
           className={fieldCls}
           defaultValue={node.label}
@@ -311,8 +398,20 @@ function NodeEditor({ node }: { node: FoFNode }) {
           }}
         />
       </Field>
+      {destinations.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border border-[var(--line)] p-2">
+          <span className={labelCls}>Add a connection from this party</span>
+          <div className="flex gap-2">
+            <select aria-label="Destination party" className={fieldCls} value={destination} onChange={(e) => setDestination(e.target.value)}>
+              <option value="">Choose destination</option>
+              {destinations.map((party) => <option key={party.id} value={party.id}>{party.label}</option>)}
+            </select>
+            <button type="button" disabled={!destination} onClick={() => connectParties(node.id, destination)} className="shrink-0 rounded-md bg-[var(--go-bg)] px-2 text-[11px] font-semibold text-[var(--go-text)] disabled:opacity-40">Add connection</button>
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-2">
-        <Field label="Type">
+        <Field label="Party type">
           <select
             className={fieldCls}
             defaultValue={node.type}
@@ -331,13 +430,8 @@ function NodeEditor({ node }: { node: FoFNode }) {
             defaultValue={node.jurisdiction ?? ""}
             onChange={(e) => commit({ jurisdiction: e.target.value || undefined })}
           >
-            <option value="">·</option>
-            <option value="CA">CA</option>
-            <option value="US">US</option>
-            <option value="EU">EU</option>
-            <option value="GB">GB</option>
-            <option value="IN">IN</option>
-            <option value="BR">BR</option>
+            <option value="">Not specified</option>
+            {JurisdictionSchema.options.map((code) => <option key={code} value={code}>{countryName(code) === code ? code : `${code} · ${countryName(code)}`}</option>)}
           </select>
         </Field>
       </div>
@@ -386,16 +480,49 @@ function NodeEditor({ node }: { node: FoFNode }) {
           }}
         />
       </Field>
-      {annotations.map((a) => (
-        <p
-          key={a.id}
-          className={`rounded-md px-2 py-1.5 text-[11px] leading-snug ${
-            a.type === "warning" ? "bg-amber-50 text-amber-900" : "bg-[#ede7da] text-[#1c1c1c]"
-          }`}
-        >
-          {a.text}
-        </p>
-      ))}
+      {flow?.swimlanes?.length ? (
+        <Field label="Group on canvas">
+          <select className={fieldCls} value={node.swimlaneId ?? ""} onChange={(e) => commit({ swimlaneId: e.target.value || undefined })}>
+            <option value="">No group</option>
+            {flow.swimlanes.map((lane) => <option key={lane.id} value={lane.id}>{lane.label}</option>)}
+            {node.swimlaneId && !flow.swimlanes.some((lane) => lane.id === node.swimlaneId) && <option value={node.swimlaneId}>{node.swimlaneId}</option>}
+          </select>
+        </Field>
+      ) : null}
+      <details className="rounded-lg border border-[var(--line)]">
+        <summary className="cursor-pointer px-2 py-1.5 text-[11px] font-semibold text-[var(--mute)]">Where value rests, if applicable</summary>
+        <fieldset className="space-y-2 border-t border-[var(--line)] p-2">
+        <p className="text-[10px] text-[var(--mute)]">Enter only what is known for this payment arrangement.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Custody arrangement">
+            <select className={fieldCls} value={node.custody?.kind ?? ""} onChange={(e) => editCustody("kind", e.target.value || undefined)}>
+              <option value="">Not specified</option>
+              {CustodyKindSchema.options.map((kind) => <option key={kind} value={kind}>{kind.replaceAll("-", " ")}</option>)}
+            </select>
+          </Field>
+          <Field label="Type of value">
+            <select className={fieldCls} value={node.custody?.moneyKind ?? ""} onChange={(e) => editCustody("moneyKind", e.target.value || undefined)}>
+              <option value="">Not specified</option>
+              {MoneyKindSchema.options.map((kind) => <option key={kind} value={kind}>{kind.replaceAll("-", " ")}</option>)}
+            </select>
+          </Field>
+        </div>
+        {([
+          ["holder", "Legal holder"],
+          ["beneficiary", "Beneficial owner"],
+          ["atRisk", "Who bears loss before finality"],
+          ["finality", "When value is final"],
+          ["protection", "Applicable protection, if verified"],
+        ] as const).map(([key, label]) => (
+          <Field key={key} label={label}>
+            <input className={fieldCls} defaultValue={node.custody?.[key] ?? ""} onKeyDown={blurOnEnter} onBlur={(e) => {
+              const c = changed(e.target.value, node.custody?.[key]);
+              if (c.dirty) editCustody(key, c.next);
+            }} />
+          </Field>
+        ))}
+        </fieldset>
+      </details>
     </EditorShell>
   );
 }
@@ -482,10 +609,36 @@ function EdgeEditor({ edge }: { edge: FoFEdge }) {
   const commit = (patch: Record<string, unknown>) => editEdge(edge.id, patch);
 
   return (
-    <EditorShell heading={edge.label ?? edge.type} kind="edge">
-      <ProvenanceRow kind="edge" id={edge.id} />
-      <GlossaryChips element={edge} />
-      <Field label="Label">
+    <EditorShell
+      heading={edge.label ?? edge.type}
+      kind="edge"
+      intro={
+        <>
+          <ProvenanceRow kind="edge" id={edge.id} />
+          <GlossaryChips element={edge} />
+          {annotations.map((a) => (
+            <p
+              key={a.id}
+              className={`rounded-md px-2 py-1.5 text-[11px] leading-snug ${
+                a.type === "warning" ? "bg-[var(--warn-bg)] text-[var(--warn-text)]" : "bg-[var(--surface-2)] text-[var(--ink)]"
+              }`}
+            >
+              {a.text}
+            </p>
+          ))}
+        </>
+      }
+    >
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="From party"><select className={fieldCls} value={edge.source} onChange={(e) => commit({ source: e.target.value })}>{flow?.nodes.filter((n) => n.id !== edge.target).map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}</select></Field>
+        <Field label="To party"><select className={fieldCls} value={edge.target} onChange={(e) => commit({ target: e.target.value })}>{flow?.nodes.filter((n) => n.id !== edge.source).map((n) => <option key={n.id} value={n.id}>{n.label}</option>)}</select></Field>
+      </div>
+      <fieldset className="rounded-lg border border-[var(--line)] p-2">
+        <legend className={labelCls}>Payment layers</legend>
+        {EdgeLayerSchema.options.map((layer) => <label key={layer} className="flex items-center gap-2 py-1 text-xs"><input type="checkbox" disabled={layer === "settlement" && edge.type === "settlement"} checked={edgeLayers(edge).includes(layer)} onChange={(e) => { const current = edgeLayers(edge); const next = e.target.checked ? [...current, layer] : current.filter((l) => l !== layer); if (next.length) commit({ layers: next }); }} />{layer === "money" ? "Money movement" : layer === "message" ? "Messages & instructions" : layer === "ledger" ? "Ledger entries" : layer === "settlement" ? "Settlement" : "Exceptions & returns"}</label>)}
+        <p className="mt-1 text-[10px] text-[var(--mute)]">Choose at least one. A connection can belong to several layers.</p>
+      </fieldset>
+      <Field label="Connection name">
         <input
           className={fieldCls}
           defaultValue={edge.label ?? ""}
@@ -497,7 +650,7 @@ function EdgeEditor({ edge }: { edge: FoFEdge }) {
         />
       </Field>
       <div className="grid grid-cols-2 gap-2">
-        <Field label="Type">
+        <Field label="Payment step">
           <select
             className={fieldCls}
             defaultValue={edge.type}
@@ -516,8 +669,7 @@ function EdgeEditor({ edge }: { edge: FoFEdge }) {
             defaultValue={edge.currency}
             onChange={(e) => commit({ currency: e.target.value })}
           >
-            <option value="CAD">CAD</option>
-            <option value="USD">USD</option>
+            {[...(CURRENCY_OPTIONS as readonly string[]), ...(edge.currency && !(CURRENCY_OPTIONS as readonly string[]).includes(edge.currency) ? [edge.currency] : [])].map((currency) => <option key={currency} value={currency}>{currency}</option>)}
           </select>
         </Field>
       </div>
@@ -559,13 +711,33 @@ function EdgeEditor({ edge }: { edge: FoFEdge }) {
           </Field>
         )}
       </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Amount (optional)"><input className={fieldCls} type="number" step="any" min="0" defaultValue={edge.amount?.value ?? ""} onBlur={(e) => { const value = e.target.value === "" ? undefined : Number(e.target.value); if (value !== undefined && (!Number.isFinite(value) || value < 0)) return; if (value !== edge.amount?.value) commit({ amount: value === undefined ? undefined : { value, unit: edge.amount?.unit ?? "fixed" } }); }} /></Field>
+        <Field label="Amount unit"><select className={fieldCls} value={edge.amount?.unit ?? "fixed"} disabled={!edge.amount} onChange={(e) => { if (edge.amount) commit({ amount: { ...edge.amount, unit: e.target.value } }); }}><option value="fixed">Fixed</option><option value="percent">Percent</option><option value="variable">Variable</option></select></Field>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Fee amount, if known">
+          <input className={fieldCls} type="number" step="any" min="0" defaultValue={edge.fee?.value ?? ""} onBlur={(e) => {
+            const raw = e.target.value.trim();
+            const value = raw === "" ? undefined : Number(raw);
+            if (value !== undefined && (!Number.isFinite(value) || value < 0)) return;
+            if (value !== edge.fee?.value) commit({ fee: value === undefined ? undefined : { value, type: edge.fee?.type ?? "Not specified" } });
+          }} />
+        </Field>
+        <Field label="Fee type or basis">
+          <input className={fieldCls} disabled={!edge.fee} defaultValue={edge.fee?.type ?? ""} onKeyDown={blurOnEnter} onBlur={(e) => {
+            const c = changed(e.target.value, edge.fee?.type);
+            if (c.dirty && edge.fee) commit({ fee: { ...edge.fee, type: c.next ?? "Not specified" } });
+          }} />
+        </Field>
+      </div>
       <TimingField edge={edge} commit={commit} />
       <Field label="Message standard">
         <input
           className={fieldCls}
           list="fof-standards"
           defaultValue={edge.messageStandard ?? ""}
-          placeholder="ISO 20022, Nacha WEB, MT103…"
+          placeholder="ISO 20022 pacs.008, Nacha WEB…"
           onKeyDown={blurOnEnter}
           onBlur={(e) => {
             const c = changed(e.target.value, edge.messageStandard);
@@ -602,16 +774,6 @@ function EdgeEditor({ edge }: { edge: FoFEdge }) {
           }}
         />
       </Field>
-      {annotations.map((a) => (
-        <p
-          key={a.id}
-          className={`rounded-md px-2 py-1.5 text-[11px] leading-snug ${
-            a.type === "warning" ? "bg-amber-50 text-amber-900" : "bg-[#ede7da] text-[#1c1c1c]"
-          }`}
-        >
-          {a.text}
-        </p>
-      ))}
     </EditorShell>
   );
 }

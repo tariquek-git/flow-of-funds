@@ -1,0 +1,98 @@
+name: Eval (live, real spend)
+
+# Manual only. Runs the live accuracy eval (scripts/eval-live.ts) against the
+# model you pick, through OpenRouter. THIS SPENDS REAL MONEY on the OpenRouter
+# key in the OPENROUTER_API_KEY repository secret. Never runs on push or PR.
+#
+# One-time setup: GitHub repo, Settings, Secrets and variables, Actions,
+# New repository secret, name OPENROUTER_API_KEY.
+# Then: Actions, "Eval (live, real spend)", Run workflow.
+#
+# Results (prompts and outputs) are uploaded as a private workflow artifact,
+# kept 14 days. The summary is also written to the run page.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "OpenRouter model id (match OPENAI_MODEL in Vercel)"
+        required: true
+        default: "anthropic/claude-sonnet-5.5"
+      scope:
+        description: "smoke = cheap subset first, full = every probe"
+        required: true
+        default: smoke
+        type: choice
+        options: [smoke, full]
+
+concurrency:
+  group: eval-live
+  cancel-in-progress: false
+
+# Least privilege: the jobs only read the repo, so the GITHUB_TOKEN gets no
+# write scopes even if the repository default is read and write.
+permissions:
+  contents: read
+
+jobs:
+  eval-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      OPENAI_BASE_URL: https://openrouter.ai/api/v1
+      OPENAI_MODEL: ${{ inputs.model }}
+      EVAL_NO_ENV_LOCAL: "1"
+    steps:
+      - name: Check the key is set
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error::Add the OPENROUTER_API_KEY repository secret first."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.2.2
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate config (no network)
+        run: pnpm eval:live -- --dry-run --slug "run-${{ github.run_id }}"
+
+      - name: Run eval
+        # Inputs reach the shell through env, never pasted into the script.
+        env:
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          if [ "$SCOPE" = "smoke" ]; then
+            pnpm eval:live -- --smoke --slug "run-${{ github.run_id }}"
+          else
+            pnpm eval:live -- --slug "run-${{ github.run_id }}"
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          f="eval-results/run-${{ github.run_id }}.md"
+          if [ -f "$f" ]; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-live-${{ github.run_id }}
+          path: eval-results/
+          retention-days: 14
+          if-no-files-found: ignore

@@ -41,10 +41,11 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# results of pnpm eval:live (local artifacts, real prompts/outputs)
+# results of pnpm eval:live / bench:models (local artifacts, real prompts/outputs)
 eval-live-results.jsonl
+/eval-results/
 
 # local AI-tool config + session handoff notes (machine-specific paths, internal
-# state). Durable AI-contributor guidance lives in the tracked AGENTS.md instead.
+# state).
 .claude/
 .impeccable/

@@ -1,15 +1,20 @@
-import { useStudio } from "./store";
+import { DEFAULT_LAYERS, layerState, useStudio } from "./store";
 import { readMyFlows } from "@/lib/flows/myflows";
-import { normalizeFlowStructure } from "@/lib/schema/normalize";
 import { validateFlow } from "@/lib/schema/validate";
 import type { ChatMessage } from "./store";
-import {
-  detailForReaderMode,
-  readerModeFromDetail,
-  type DetailLevel,
-  type ReaderMode,
-  type ViewMode,
-} from "./store";
+import type { DetailLevel, ViewMode, FlowLens } from "./store";
+
+const LENSES = new Set<string>(["all", "money", "message", "exception", "settlement", "ledger", "custody"]);
+
+/** A persisted layer set, validated; older snapshots carry only `lens`. */
+function restoreLayers(layers: unknown, lens: unknown): readonly FlowLens[] {
+  if (Array.isArray(layers)) {
+    const ok = layers.filter((l): l is FlowLens => typeof l === "string" && LENSES.has(l));
+    if (ok.length) return ok;
+  }
+  if (typeof lens === "string" && LENSES.has(lens) && lens !== "money") return [lens as FlowLens];
+  return DEFAULT_LAYERS;
+}
 
 /**
  * Session persistence: the current flow + conversation survive a reload WITHIN
@@ -28,11 +33,12 @@ const KEY = "fof-native-session-v1";
 type Persisted = {
   flow: unknown;
   messages: ChatMessage[];
-  readerMode?: ReaderMode;
-  /** Legacy field retained for one migration window. */
-  detail?: DetailLevel;
+  detail: DetailLevel;
   viewMode: ViewMode;
-  provider: "claude" | "fixture" | "openai" | "deepseek" | null;
+  lens?: FlowLens;
+  hideOtherLayers?: boolean;
+  layers?: string[];
+  provider: "fixture" | "openai" | null;
   savedAt: string;
 };
 
@@ -56,35 +62,28 @@ export function startSessionPersistence(): () => void {
           ? { ...m, text: "(interrupted by reload)" }
           : m,
       );
-      // Prefer the new public mode. A legacy snapshot migrates overview→Story
-      // and standard/full→System; invalid or missing legacy values default to
-      // Story. Detail remains an internal density derived from that mode.
-      const readerMode: ReaderMode = (["story", "system"] as ReaderMode[]).includes(
-        data.readerMode as ReaderMode,
+      // Whitelist the detail level — a tampered or stale snapshot with an
+      // invalid value would otherwise crash-loop the canvas on every reload.
+      const detail: DetailLevel = (["overview", "standard", "full"] as DetailLevel[]).includes(
+        data.detail,
       )
-        ? (data.readerMode as ReaderMode)
-        : readerModeFromDetail(data.detail);
-      const detail = detailForReaderMode(readerMode);
+        ? data.detail
+        : "standard";
       // Same whitelist guard as `detail`: a stale/tampered snapshot can't smuggle
       // an unknown view mode past the type system into the canvas.
-      const restoredViewMode: ViewMode = (["map", "lanes", "timeline"] as ViewMode[]).includes(
+      const viewMode: ViewMode = (["map", "lanes", "timeline"] as ViewMode[]).includes(
         data.viewMode,
       )
         ? data.viewMode
         : "map";
-      // Same invariant setReaderMode enforces: Story is always the map. A legacy
-      // snapshot can carry overview+lanes, a state the UI cannot explain.
-      const viewMode: ViewMode = readerMode === "story" ? "map" : restoredViewMode;
       if (result.ok || messages.length) {
         useStudio.setState({
-          // Same determinism pass as every other flow entry point (loadFlow,
-          // seeds, agent finalize): a pre-deploy snapshot can carry model-order
-          // lanes / sparse ordinals that must not survive the reload.
-          flow: result.ok ? normalizeFlowStructure(result.flow) : null,
+          flow: result.ok ? result.flow : null,
           messages,
-          readerMode,
           detail,
           viewMode,
+          ...layerState(restoreLayers(data.layers, data.lens)),
+          hideOtherLayers: data.hideOtherLayers !== false,
           provider: data.provider ?? null,
           followups: result.ok ? (result.flow.suggestedFollowups ?? []) : [],
         });
@@ -99,35 +98,54 @@ export function startSessionPersistence(): () => void {
     }
   }
 
-  // Persist (debounced) on every relevant change.
+  // Persist (debounced) on every relevant change. The pending write is kept
+  // so it can be flushed at once when the page is hidden or the studio
+  // unmounts (QA round 3): a reload or a quick navigation inside the debounce
+  // window must never leave an OLDER snapshot behind, which the next load
+  // would restore over what the user last saw (after Start over, the old
+  // diagram).
+  let pending: (() => void) | null = null;
+  const flush = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    const write = pending;
+    pending = null;
+    write?.();
+  };
   const unsubscribe = useStudio.subscribe((state) => {
     if (state.busy) return; // persist settled states only
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      try {
-        if (!state.flow && state.messages.length === 0) {
-          sessionStorage.removeItem(KEY);
-          return;
-        }
-        const snapshot: Persisted = {
-          flow: state.flow,
-          messages: state.messages.slice(-40),
-          readerMode: state.readerMode,
-          // Keep writing the normalized density during the migration so a
-          // pre-ReaderMode client can still recover the same session safely.
-          detail: state.detail,
-          viewMode: state.viewMode,
-          provider: state.provider,
-          savedAt: new Date().toISOString(),
-        };
-        sessionStorage.setItem(KEY, JSON.stringify(snapshot));
-      } catch {
-        // Storage full or unavailable — persistence is best-effort.
-      }
-    }, 600);
+    pending = () => writeSnapshot(state);
+    timer = setTimeout(flush, 600);
   });
+  window.addEventListener("pagehide", flush);
   return () => {
-    if (timer) clearTimeout(timer);
+    flush();
+    window.removeEventListener("pagehide", flush);
     unsubscribe();
   };
+}
+
+/** Write (or, for an empty studio, remove) the session snapshot. */
+function writeSnapshot(state: ReturnType<typeof useStudio.getState>): void {
+  try {
+    if (!state.flow && state.messages.length === 0) {
+      sessionStorage.removeItem(KEY);
+      return;
+    }
+    const snapshot: Persisted = {
+      flow: state.flow,
+      messages: state.messages.slice(-40),
+      detail: state.detail,
+      viewMode: state.viewMode,
+      lens: state.lens,
+      layers: state.layers,
+      hideOtherLayers: state.hideOtherLayers,
+      provider: state.provider,
+      savedAt: new Date().toISOString(),
+    };
+    sessionStorage.setItem(KEY, JSON.stringify(snapshot));
+  } catch {
+    // Storage full or unavailable — persistence is best-effort.
+  }
 }

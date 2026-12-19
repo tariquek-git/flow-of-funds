@@ -43,11 +43,36 @@ export function gateToken(secret: string): Promise<string> {
   return hmacHex(secret, TAG);
 }
 
-/** Admin cookie token — same construction as `gateToken` but a distinct tag, so
- *  the two token spaces never overlap and one cookie can't authenticate as the
- *  other. */
-export function adminToken(secret: string): Promise<string> {
-  return hmacHex(secret, ADMIN_TAG);
+/**
+ * ISO 8601 week key in UTC, e.g. "2026-W40". Uses the ISO week-year (so the
+ * last days of December can belong to week 1 of the next year), and always
+ * includes the year so the same week number a year later is a different key.
+ */
+export function isoWeekKey(date: Date = new Date()): string {
+  // Midnight UTC of the date's calendar day, then move to the Thursday of its
+  // ISO week: the Thursday decides which year the week belongs to.
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1);
+  const week = Math.ceil(((d.getTime() - yearStart) / 86_400_000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
+}
+
+/** Admin cookie token for the ISO week containing `at` (default: now). Same
+ *  construction as `gateToken` but a distinct tag, so the two token spaces
+ *  never overlap and one cookie can't authenticate as the other. The week is
+ *  folded into the HMAC message, so a token stops verifying once it is more
+ *  than one week old, with no server-side session store. */
+export function adminToken(secret: string, at: Date = new Date()): Promise<string> {
+  return hmacHex(secret, `${ADMIN_TAG}:${isoWeekKey(at)}`);
+}
+
+/** Tokens a cookie may carry right now: this week's and last week's, so a
+ *  cookie issued just before a week rollover (UTC Monday 00:00) still works
+ *  for the owner's next visit. Anything older is rejected. */
+export function adminTokensAccepted(secret: string, now: Date = new Date()): Promise<string[]> {
+  const lastWeek = new Date(now.getTime() - 7 * 86_400_000);
+  return Promise.all([adminToken(secret, now), adminToken(secret, lastWeek)]);
 }
 
 export function constantTimeEqual(a: string, b: string): boolean {

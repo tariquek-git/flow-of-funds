@@ -12,7 +12,7 @@
  *                                            # down. No secrets, no real spend.
  *
  * Asserts (public posture):
- *   - GET /, /studio, /privacy, /terms      → 200 (studio is OPEN, no /unlock)
+ *   - GET /, /studio, /about, /privacy, /terms → 200 (studio is OPEN, no /unlock)
  *   - GET /api/health                        → safe release/config metadata only
  *   - GET /api/admin/status                  → 401 (admin stays cookie-gated)
  *   - POST /api/agent cross-origin           → 403
@@ -86,7 +86,7 @@ async function assertPublic(base: string): Promise<void> {
   console.log(`Public smoke test → ${base}\n`);
 
   // 1. Public pages must all be 200 (the studio is OPEN in public mode — no /unlock).
-  for (const path of ["/", "/studio", "/privacy", "/terms"]) {
+  for (const path of ["/", "/studio", "/about", "/privacy", "/terms"]) {
     const res = await fetch(`${base}${path}`, { redirect: "manual" });
     if (res.status === 200) ok(`GET ${path} → 200`);
     else bad(`GET ${path}`, `expected 200, got ${res.status}`);
@@ -232,9 +232,9 @@ async function runServe(): Promise<void> {
     // would otherwise load (process.env wins over .env.local), so even a
     // regression in the guard can't spend: a dummy key just 401s at the provider,
     // and the 403 short-circuits before the provider is ever called anyway.
-    ANTHROPIC_API_KEY: "dummy-public-smoke-key-not-used",
-    ANTHROPIC_AUTH_TOKEN: "",
-    OPENAI_API_KEY: "",
+    OPENAI_API_KEY: "dummy-public-smoke-key-not-used",
+    // Unroutable endpoint: even a guard regression cannot reach a real provider.
+    OPENAI_BASE_URL: "http://127.0.0.1:9/v1",
     AI_PROVIDER: "",
     // Non-secret release/config proof fields: verify the health route reports
     // the exact SHA and secret PRESENCE without ever returning the dummy value.

@@ -10,6 +10,7 @@ const base = (urlArg ?? "https://flows.fintechnorth.ca").replace(/\/$/, "");
 
 type AuditResponse = {
   ran?: unknown;
+  disabled?: unknown;
   checked?: unknown;
   schemaFailures?: unknown;
   flagged?: unknown;
@@ -38,6 +39,13 @@ async function main(): Promise<void> {
   } catch {
     console.error(`FAIL - expected JSON, received HTTP ${response.status}`);
     process.exit(1);
+  }
+
+  // The audit is off unless FOF_DAILY_AUDIT=1 on the deploy: an authenticated
+  // call then returns { ran: false, disabled: true } with no AI call.
+  if (response.ok && body.disabled === true) {
+    console.log("PASS - daily audit is disabled on this deploy (FOF_DAILY_AUDIT unset); cron auth works");
+    return;
   }
 
   const countsAreNumbers =
