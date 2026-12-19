@@ -52,7 +52,7 @@
     "@upstash/ratelimit": "^2.2.4",
     "@upstash/redis": "^1.41.1",
     "@vercel/analytics": "^2.0.1",
-    "@xyflow/react": "^12.12.1",
+    "@xyflow/react": "^13.1.0",
     "elkjs": "^0.12.2",
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",
